@@ -636,7 +636,8 @@ fi
 EOF
     # Make zsh the login shell (it is already on macOS)
     case ${SHELL:-} in */zsh) ;; *)
-        if run 'Making zsh your default shell' as_root usermod -s "$(command -v zsh)" "$(id -un)"; then next_step 'Terminal: sign out and in again; new terminals then open with zsh. To try it now, run: zsh'
+        if [ "$OS" = mac ]; then set -- chsh -s /bin/zsh; else set -- usermod -s "$(command -v zsh)"; fi
+        if run 'Making zsh your default shell' as_root "$@" "$(id -un)"; then next_step 'Terminal: sign out and in again; new terminals then open with zsh. To try it now, run: zsh'
         else next_step 'Terminal: zsh is ready but is not your default shell. Start it with: zsh'; fi ;;
     esac
     [ "$TERMINAL" = ohmyposh ] && next_step "Terminal: choose the font 'JetBrainsMono Nerd Font' in your terminal's settings, or the icons show as boxes."
