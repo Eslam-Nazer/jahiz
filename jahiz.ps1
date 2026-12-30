@@ -2,6 +2,7 @@
   jahiz.ps1  (jahiz)
   One command for a new Windows dev machine: runs the env tool (dev tools, editors,
   databases), then the editor tool (extensions + settings).
+  All questions of both tools come first; after that it installs everything without asking again.
 
   Where the tools come from:
     1. a clone of the repo:    env\jahiz-env.ps1 and editor\jahiz-editor.ps1 next to this file
@@ -15,6 +16,7 @@
     -DryRun       only check that every package / extension is still available; install nothing
     -Only         install just these and skip the rest (and the editor tool), e.g. -Only git,powershell,fonts
                   (composer, git, node, nest, docker, powershell, fonts, terminal)
+    -ChooseVersions  ask which version of each tool to install (default: the latest)
     -Terminal     suggestions | ohmyposh | none   (answers the terminal question of the env tool)
     -Target       cursor | code | both   (passed to the editor tool)
     -Source       phpstorm | vscode | recommended | author   (passed to the editor tool)
@@ -30,13 +32,14 @@ param(
     [ValidateSet('', 'suggestions', 'ohmyposh', 'none')][string]$Terminal = '',
     [ValidateSet('', 'cursor', 'code', 'both')][string]$Target = '',
     [ValidateSet('', 'phpstorm', 'vscode', 'recommended', 'author')][string]$Source = '',
+    [switch]$ChooseVersions,
     [switch]$SkipEnv,
     [switch]$SkipEditor,
     [switch]$Version
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.5.1'
+$ScriptVersion = '0.5.2'
 if ($Version) { Write-Output "jahiz $ScriptVersion"; return }
 
 $ErrorActionPreference = 'Stop'
@@ -90,34 +93,70 @@ if ($useOnly) {
 }
 
 $tools = Get-Tools
-$codes = @{}
+$codes = [ordered]@{}
+$todo = @()
 
-if (-not $SkipEnv) {
-    Say "`n=== 1/2  Dev tools (env) ===" 'Cyan'
-    $envArgs = @{}
-    if ($Yes)    { $envArgs.Yes = $true }
-    if ($DryRun) { $envArgs.DryRun = $true }
-    if ($useOnly) { $envArgs.Only = $Only }
-    if ($Terminal) { $envArgs.Terminal = $Terminal }
-    & $tools.Env @envArgs
+$envArgs = @{}
+if ($Yes)     { $envArgs.Yes = $true }
+if ($useOnly) { $envArgs.Only = $Only }
+if ($ChooseVersions) { $envArgs.ChooseVersions = $true }
+if ($Terminal) { $envArgs.Terminal = $Terminal }
+$edArgs = @{ SkipEnvCheck = $true }
+if ($Yes)    { $edArgs.Yes = $true }
+if ($Target) { $edArgs.Target = $Target }
+if ($Source) { $edArgs.Source = $Source }
+
+if ($DryRun) {
+    if (-not $SkipEnv)    { & $tools.Env @envArgs -DryRun; $codes.env = $LASTEXITCODE }
+    if (-not $SkipEditor) { & $tools.Editor @edArgs -DryRun; $codes.editor = $LASTEXITCODE }
+    foreach ($k in $codes.Keys) { Say ("  {0,-7} exit code {1}" -f $k, $codes[$k]) }
+    exit [int]($codes.Values | Measure-Object -Maximum).Maximum
+}
+
+function Get-ToolPlan([scriptblock]$Ask) {
+    # The tool asks its questions and returns the answers. No answers = it stopped with an error.
+    $plan = & $Ask | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
+    if (-not $plan) { exit 1 }
+    return $plan
+}
+
+# --- 1. Questions -----------------------------------------------------------
+Say "`n=== 1/2  Questions ===" 'Cyan'
+$envPlan = $null; $edPlan = $null
+if (-not $SkipEnv) { $envPlan = Get-ToolPlan { & $tools.Env @envArgs -PlanOnly } }
+if (-not $SkipEditor) {
+    $planned = @(if ($envPlan) { $envPlan.Editors | Where-Object { $_ -in 'cursor', 'code' } })
+    $edPlan = Get-ToolPlan { & $tools.Editor @edArgs -Planned $planned -PlanOnly }
+    if (-not $edPlan.Targets.Count) { $edPlan = $null; if ($Target) { $codes.editor = 1; $todo += "The editor ($Target) was not set up because it was not found" } }
+}
+if (-not $Yes) {
+    Say ''
+    $a = Read-Host 'That was the last question. Start now? [Y/n]'
+    if ("$a".Trim() -in 'n', 'no', '0') { Say 'Nothing was installed or changed.'; exit 0 }
+}
+
+# --- 2. Installing ----------------------------------------------------------
+Say "`n=== 2/2  Installing ===" 'Cyan'
+if ($envPlan) {
+    & $tools.Env @envArgs -Plan $envPlan
     $codes.env = $LASTEXITCODE
+    $todo += @($envPlan.Todo)
     # pick up PATH changes made by installers
     $env:Path = (@([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) | Where-Object { $_ }) -join ';'
 }
-
-if (-not $SkipEditor) {
-    Say "`n=== 2/2  Editor (extensions + settings) ===" 'Cyan'
-    $edArgs = @{ SkipEnvCheck = $true }
-    if ($Yes)    { $edArgs.Yes = $true }
-    if ($DryRun) { $edArgs.DryRun = $true }
-    if ($Target) { $edArgs.Target = $Target }
-    if ($Source) { $edArgs.Source = $Source }
-    & $tools.Editor @edArgs
+if ($edPlan) {
+    & $tools.Editor @edArgs -Plan $edPlan
     $codes.editor = $LASTEXITCODE
+    $todo += @($edPlan.Todo)
 }
 
-Say "`n=== Done ===" 'Cyan'
-foreach ($k in $codes.Keys) { Say ("  {0,-7} exit code {1}" -f $k, $codes[$k]) }
+# --- 3. The end -------------------------------------------------------------
+$todo = @($todo | Where-Object { $_ })
+if ($todo.Count) {
+    Say "`n=== Finished, but $($todo.Count) thing(s) still need you ===" 'Yellow'
+    $n = 0
+    foreach ($t in $todo) { $n++; Say "  $n. $t" 'Yellow' }
+} else { Say "`n=== Done. Everything you chose is ready ===" 'Green' }
 Say 'Open a new terminal (and restart the editor) so every change is picked up.' 'Cyan'
-$worst = @($codes.Values | Where-Object { $_ } | Sort-Object -Descending | Select-Object -First 1)
-if ($worst.Count) { exit $worst[0] } else { exit 0 }
+if ($envPlan.Hint) { Say $envPlan.Hint 'Cyan' }
+exit [int]($codes.Values | Measure-Object -Maximum).Maximum
