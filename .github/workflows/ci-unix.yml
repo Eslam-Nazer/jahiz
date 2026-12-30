@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: unix-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     continue-on-error: true
@@ -49,6 +53,8 @@ jobs:
         include:
           - image: ubuntu:24.04
             setup: apt-get update && apt-get install -y sudo curl python3
+            # GitHub's machine has its own AppArmor rules for MySQL, which break it inside a container
+            answer: MySQL and MariaDB=2
           - image: debian:13
             setup: apt-get update && apt-get install -y sudo curl python3
           - image: fedora:latest
@@ -90,11 +96,11 @@ jobs:
           cat > /tmp/t.sh <<'EOF'
           set -ex
           rm -rf ~/.config/herd-lite
-          python3 /opt/jahiz/build/test/answer.py 'Which PHP=3' 'Install database servers=1,2,3' 'Install a database app=1' ${EDITORS:+"$EDITORS"} -- bash /opt/jahiz/jahiz.sh
+          python3 /opt/jahiz/build/test/answer.py 'Which PHP=3' 'Install database servers=1,2,3' 'Install a database app=1' ${EDITORS:+"$EDITORS"} ${DB:+"$DB"} -- bash /opt/jahiz/jahiz.sh
           /usr/bin/php -m | grep pdo_mysql
           EOF
           case '${{ matrix.image }}' in archlinux*) e='' ;; *) e='Install editors=1,2' ;; esac
-          su - dev -c "EDITORS='$e' bash /tmp/t.sh"
+          su - dev -c "EDITORS='$e' DB='${{ matrix.answer }}' bash /tmp/t.sh"
 
   machine:
     # A whole machine with its services
@@ -106,7 +112,7 @@ jobs:
           - os: ubuntu-latest
             answers: "'Install fonts=1,2' 'Set up the terminal=2' 'Install editors=1,2,3' 'Install database servers=1' 'Set up which editor=1'"
           - os: macos-latest
-            answers: "'Install fonts=1' 'Set up the terminal=3' 'Install editors=1,2' 'Install database servers=1,4,5' 'Install a database app=1' 'Set up which editor=1'"
+            answers: "'Which PHP=2' 'Install fonts=1' 'Set up the terminal=3' 'Install editors=1,2' 'Install database servers=1,4,5' 'Install a database app=1' 'Set up which editor=1'"
     continue-on-error: true
     runs-on: ${{ matrix.os }}
     steps:

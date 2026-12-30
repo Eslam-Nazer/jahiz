@@ -24,8 +24,8 @@ while True:
     out = data.decode('utf-8', 'replace')
     sys.stdout.write(re.sub(r'\r +still working[^\r\n]*', '', out)); sys.stdout.flush()
     text += out
-    if re.search(r'Enter = [^\n]*: $', text):
-        question = [l for l in re.sub(r'\x1b\[[0-9;]*[mK]|\r', '', text).split('\n') if l.endswith('?') or '? (' in l][-1]
+    if re.search(r'(Enter = [^\n]*:|\[Y/n\]) $', text):
+        question = [l for l in re.sub(r'\x1b\[[0-9;]*[mK]|\r', '', text).split('\n') if l.endswith('?') or '? (' in l or '? [Y/n]' in l][-1]
         if question in asked:
             print('\n!! asked twice: ' + question); bad = True
         asked.add(question)

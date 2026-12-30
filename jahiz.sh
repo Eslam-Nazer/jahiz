@@ -664,7 +664,9 @@ install_code() {
         brew) brew_install 'VS Code' --cask visual-studio-code ;;
         apt) echo 'code code/add-microsoft-repo boolean false' | as_root debconf-set-selections
              add_apt_repo vscode https://packages.microsoft.com/keys/microsoft.asc https://packages.microsoft.com/repos/code && pkg 'VS Code' code ;;
-        dnf) add_dnf_repo code https://packages.microsoft.com/keys/microsoft.asc https://packages.microsoft.com/yumrepos/vscode vscode && pkg 'VS Code' code libicu ;;   # libicu: it checks extension signatures with it
+        dnf) add_dnf_repo code https://packages.microsoft.com/keys/microsoft.asc https://packages.microsoft.com/yumrepos/vscode vscode && pkg 'VS Code' code
+             # It checks extension signatures with OpenSSL 3; Fedora 45 and newer come with OpenSSL 4 only
+             [ -n "$(find /usr/lib64 /usr/lib -name 'libssl.so.3' 2>/dev/null | head -n 1)" ] || pkg 'OpenSSL 3 (VS Code needs it)' openssl3-libs ;;
     esac
     [ -n "$(editor_cli code)" ]
 }
@@ -1339,8 +1341,16 @@ show_plan() {
     HAVE_WORK=''
     [ ${#list[@]} -eq 0 ] && return 0
     HAVE_WORK=1
-    step 'That was the last question. Now doing this:'
+    step 'Ready to install'
     for k in "${list[@]}"; do say "  - $k"; done
+    # What cannot run on its own
+    [ "$DO_PHP" = herd ] && say "  [YOU]  Herd: finish its setup in its own window, which opens first. It asks for your Mac password." "$C_YELLOW"
+    [ "$OS" = mac ] && [ "$DO_EDITORS$DO_CLIENTS" != '  ' ] && say '  [YOU]  Homebrew may ask for your Mac password again for some apps.' "$C_YELLOW"
+    [ -n "$YES" ] && return 0
+    while :; do
+        read_answer 'That was the last question. Start now? [Y/n]'
+        case $REPLY in ''|y|yes) return 0 ;; n|no|0) say 'Nothing was installed or changed.'; exit 0 ;; esac
+    done
 }
 
 # Ask for the password once, at the start, and keep it valid

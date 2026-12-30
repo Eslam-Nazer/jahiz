@@ -13,7 +13,7 @@ Or download `jahiz.sh` and run `bash jahiz.sh`. Do not use `sudo`: it asks for y
 
 1. It looks at what is on the computer. Installed tools are not offered again.
 2. It asks everything up front. Enter takes the default; optional tools default to "none".
-3. It shows the list and installs without asking again. On macOS some apps and Laravel Herd still need you (see below).
+3. It shows the list, asks *Start now?* and installs without asking again. On macOS some apps and Laravel Herd still need you (see below).
 4. It ends with what was installed, what failed, and what is left for you.
 
 Run it again any time: what is there is skipped, and what failed is tried again.
