@@ -664,7 +664,7 @@ install_code() {
         brew) brew_install 'VS Code' --cask visual-studio-code ;;
         apt) echo 'code code/add-microsoft-repo boolean false' | as_root debconf-set-selections
              add_apt_repo vscode https://packages.microsoft.com/keys/microsoft.asc https://packages.microsoft.com/repos/code && pkg 'VS Code' code ;;
-        dnf) add_dnf_repo code https://packages.microsoft.com/keys/microsoft.asc https://packages.microsoft.com/yumrepos/vscode vscode && pkg 'VS Code' code ;;
+        dnf) add_dnf_repo code https://packages.microsoft.com/keys/microsoft.asc https://packages.microsoft.com/yumrepos/vscode vscode && pkg 'VS Code' code libicu ;;   # libicu: it checks extension signatures with it
     esac
     [ -n "$(editor_cli code)" ]
 }
@@ -746,7 +746,7 @@ install_db() {
     # Fedora and Arch leave creating the data folder to you
     case $FAMILY:$1 in
         dnf:postgres) as_root test -e /var/lib/pgsql/data/PG_VERSION || run 'Preparing PostgreSQL' as_root postgresql-setup --initdb || return 1 ;;
-        pacman:postgres) as_root test -e /var/lib/postgres/data/PG_VERSION || run 'Preparing PostgreSQL' as_root su postgres -s /bin/sh -c 'initdb --locale=C.UTF-8 --encoding=UTF8 -D /var/lib/postgres/data' || return 1 ;;
+        pacman:postgres) as_root test -e /var/lib/postgres/data/PG_VERSION || run 'Preparing PostgreSQL' as_root runuser -u postgres -- initdb --locale=C.UTF-8 --encoding=UTF8 -D /var/lib/postgres/data || return 1 ;;
         pacman:mariadb) as_root test -d /var/lib/mysql/mysql || run 'Preparing MariaDB' as_root mariadb-install-db --user=mysql --basedir=/usr --datadir=/var/lib/mysql || return 1 ;;
     esac
     if has_systemd; then
@@ -1423,7 +1423,7 @@ do_env() {
         for k in $DO_DBS; do
             attempt "$(db_label $k)" "$again" install_db $k || continue
             [ "$FAMILY" = brew ] && continue
-            case $k in postgres) next_step 'PostgreSQL: create your first user with: sudo -u postgres createuser --interactive --pwprompt' ;; mysql|mariadb) next_step "$(db_label $k): open it as admin with: sudo mysql" ;; esac
+            case $k in postgres) next_step 'PostgreSQL: create your first user with: sudo -u postgres createuser --interactive --pwprompt' ;; mysql|mariadb) next_step "$(db_label $k): open it as admin with: sudo $k" ;; esac
         done
         if [ "$DB_BOOT" = no ]; then
             v=''; for k in $DO_DBS; do v="$v $(db_service $k)"; done

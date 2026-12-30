@@ -7,6 +7,9 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 
 ## [Unreleased]
 
+### Added
+- **Linux and macOS**: `jahiz.sh`, one file with the dev tools, fonts, terminal (zsh), editors, databases and the editor setup. Works with Homebrew, apt, dnf and pacman. See [docs/unix/usage.md](docs/unix/usage.md)
+
 ## [0.4.0] - 2026-11-24
 
 ### Changed

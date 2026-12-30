@@ -116,7 +116,7 @@ jobs:
       - name: What it left
         run: |
           bash jahiz.sh --check-only
-          if [ "$RUNNER_OS" = macOS ]; then brew services list; d="$HOME/Library/Application Support"; else systemctl is-active postgresql; systemctl is-enabled postgresql || true; d="$HOME/.config"; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew services list; d="$HOME/Library/Application Support"; else systemctl is-active redis-server; [ "$(systemctl is-enabled redis-server)" = disabled ]; d="$HOME/.config"; fi
           for e in Code Cursor; do python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["search.exclude"]["**/vendor"]; print(len(s), "settings")' "$d/$e/User/settings.json"; done
       - name: Again, nothing left to do
         run: |
