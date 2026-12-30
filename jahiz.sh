@@ -587,7 +587,7 @@ install_terminal() {
         if [ "$TERMINAL" = ohmyposh ] && ! has oh-my-posh; then
             mkdir -p "$HOME/.local/bin"
             retry ohmyposh.dev run 'Downloading the Oh My Posh installer' download https://ohmyposh.dev/install.sh "$TMP/omp.sh" || return 1
-            run 'Installing Oh My Posh' bash "$TMP/omp.sh" -d "$HOME/.local/bin" || return 1
+            retry cdn.ohmyposh.dev install_omp || return 1
             refresh_path; has oh-my-posh || return 1
         fi
     fi
@@ -642,6 +642,13 @@ EOF
     esac
     [ "$TERMINAL" = ohmyposh ] && next_step "Terminal: choose the font 'JetBrainsMono Nerd Font' in your terminal's settings, or the icons show as boxes."
     return 0
+}
+# Its installer does not notice a download that was cut off, so what counts is that the program runs
+install_omp() {
+    local exe="$HOME/.local/bin/oh-my-posh"
+    run 'Installing Oh My Posh' bash "$TMP/omp.sh" -d "$HOME/.local/bin"
+    "$exe" version >/dev/null 2>&1 && return 0
+    rm -f "$exe"; return 1
 }
 zsh_plugin() { ls "/opt/homebrew/share/$1/$1.zsh" "/usr/local/share/$1/$1.zsh" 2>/dev/null | head -n 1; }
 
