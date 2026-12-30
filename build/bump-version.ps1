@@ -1,6 +1,6 @@
 <#
   build/bump-version.ps1
-  Prepare a release: sets $ScriptVersion in every tool script, turns the
+  Prepare a release: sets the version in every tool script (and jahiz.sh), turns the
   "## [Unreleased]" part of CHANGELOG.md into "## [X.Y.Z] - date",
   and (with -Commit) commits "Release vX.Y.Z".
 
@@ -44,6 +44,11 @@ Get-ChildItem -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch '[\\
         $changed += $_.FullName.Substring($root.Length + 1)
     }
 }
+# The Linux / macOS script has its own line: JAHIZ_VERSION='X.Y.Z' (and has to keep LF line ends)
+$sh = Join-Path $root 'jahiz.sh'
+$text = [IO.File]::ReadAllText($sh)
+$new = [regex]::Replace($text, "(?m)^(JAHIZ_VERSION=')[^']*(')", "`${1}$Version`${2}")
+if ($new -ne $text) { [IO.File]::WriteAllText($sh, $new, $utf8); $changed += 'jahiz.sh' }
 if (-not $changed) { Write-Warning 'No $ScriptVersion line was changed (already at this version?).' }
 $changed | ForEach-Object { Write-Host "  version -> $Version : $_" -ForegroundColor Green }
 

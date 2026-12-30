@@ -49,6 +49,7 @@ What a release contains (each file has a label on the release page that says who
 | File | For |
 |---|---|
 | `jahiz.bat` | **People.** The only file a Windows user downloads |
+| `jahiz.sh` | **People** on Linux and macOS. Complete on its own; the version is in its `JAHIZ_VERSION` line |
 | `jahiz.ps1`, `jahiz-env.ps1`, `jahiz-editor.ps1` | Fetched by `jahiz.bat`, also by copies people downloaded long ago: never rename or drop them |
 | `SHA256SUMS.txt` | Fetched by the scripts to check the files above |
 

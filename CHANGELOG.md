@@ -7,6 +7,11 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+### Added
+- **Linux and macOS**: `jahiz.sh`, one file with the dev tools, fonts, terminal (zsh), editors, databases and the editor setup. Works with Homebrew, apt, dnf and pacman. See [docs/unix/usage.md](docs/unix/usage.md)
+
 ## [0.5.3] - 2026-12-30
 
 ### Changed
@@ -138,7 +143,8 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 - `-Version` flag, CI checks, `build/bump-version.ps1`
 - Automatic releases: a new `$ScriptVersion` on main creates the tag and the GitHub Release
 
-[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.0...v0.5.1

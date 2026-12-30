@@ -24,8 +24,9 @@ then installs what you chose, and stays light on your machine.
 **Download one file and double-click it:**
 
 - **Windows 10/11:** [`jahiz.bat`](https://github.com/Eslam-Nazer/jahiz/releases/latest/download/jahiz.bat)
+- **Linux and macOS:** one command in a terminal, see [below](#linux-and-macos)
 
-It fetches the rest itself. Answer the questions (Enter accepts each default); when you say *Start now* it installs
+`jahiz.bat` fetches the rest itself. Answer the questions (Enter accepts each default); when you say *Start now* it installs
 everything without asking again. Only installers with a window of their own still need you (Herd's first run,
 database passwords, Windows permission prompts), and Jahiz tells you about them before it starts.
 
@@ -76,6 +77,20 @@ Check a download yourself:
 | `-Version` | Print the version |
 
 Docs: [How this repo is organized](docs/architecture.md) | [Env usage](docs/env/usage.md) | [Editor usage](docs/editor/usage.md) | [Testing](docs/testing.md) | [Contributing](CONTRIBUTING.md) | [Security](SECURITY.md)
+
+---
+
+## Linux and macOS
+
+One file, [`jahiz.sh`](jahiz.sh), with the same questions and the same result as on Windows:
+
+```bash
+bash -c "$(curl -fsSL https://github.com/Eslam-Nazer/jahiz/releases/latest/download/jahiz.sh)"
+```
+
+Ubuntu, Debian, Fedora, Arch (and systems based on them) and macOS. Or download that one file and run `bash jahiz.sh`;
+`bash jahiz.sh --dry-run` only checks that everything is available.
+Full details: [docs/unix/usage.md](docs/unix/usage.md).
 
 ---
 

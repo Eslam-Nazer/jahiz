@@ -1,0 +1,129 @@
+name: CI (Linux and macOS)
+
+on:
+  push:
+    branches: [main]
+    paths: ['jahiz.sh', 'build/test/**', '.github/workflows/ci-unix.yml']
+  pull_request:
+    paths: ['jahiz.sh', 'build/test/**', '.github/workflows/ci-unix.yml']
+  schedule:
+    - cron: '47 5 * * 1'   # Mondays: are all packages and extensions still available?
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck
+        run: shellcheck -S warning jahiz.sh
+      - name: Runs on bash 3.2 (the one macOS has)
+        run: |
+          docker run --rm -v "$PWD:/jahiz:ro" bash:3.2 bash -c 'bash -n /jahiz/jahiz.sh && bash /jahiz/jahiz.sh --version && { bash /jahiz/jahiz.sh --check-only; [ $? -le 1 ]; }'
+
+  available:
+    needs: check
+    # Every package and extension still exists; installs nothing
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rc=0; bash jahiz.sh --dry-run || rc=$?
+          [ $rc = 3 ] && { echo '::warning::Some lookups could not be checked'; rc=0; }
+          exit $rc
+
+  clean:
+    needs: check
+    # A new system: only what the distribution's image has, a normal user with sudo
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            setup: apt-get update && apt-get install -y sudo curl python3
+            # GitHub's machine has its own AppArmor rules for MySQL, which break it inside a container
+            answer: MySQL and MariaDB=2
+          - image: debian:13
+            setup: apt-get update && apt-get install -y sudo curl python3
+          - image: fedora:latest
+            setup: dnf install -y sudo python3 util-linux
+          - image: archlinux:latest
+            setup: pacman -Syu --noconfirm sudo python
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add a user
+        run: |
+          ${{ matrix.setup }}
+          useradd -m -s /bin/bash dev
+          echo 'dev ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/dev
+          mkdir -p /opt/jahiz && cp -r jahiz.sh build /opt/jahiz
+      - name: jahiz --yes, the terminal with Oh My Posh, then again
+        run: |
+          cat > /tmp/t.sh <<'EOF'
+          set -ex
+          cd ~
+          echo '# mine' > .zshrc
+          bash /opt/jahiz/jahiz.sh --yes
+          bash /opt/jahiz/jahiz.sh --only terminal,fonts --terminal ohmyposh --yes
+          before=$(cat .bashrc .zshrc | sha256sum)
+          bash /opt/jahiz/jahiz.sh --only terminal --terminal ohmyposh --yes
+          [ "$before" = "$(cat .bashrc .zshrc | sha256sum)" ]
+          grep -q '^# mine' .zshrc
+          for sh in bash zsh; do
+            $sh -ic 'php --version && composer --version && node --version && nest --version && git --version && php -r "exit(extension_loaded(\"pdo_mysql\") ? 0 : 1);"'
+          done
+          zsh -ic '(( $+functions[_zsh_autosuggest_start] )) && (( $+functions[_zsh_highlight] )) && print -r -- "$PROMPT" | grep -q . && command -v oh-my-posh'
+          bash /opt/jahiz/jahiz.sh --check-only
+          EOF
+          su - dev -c 'bash /tmp/t.sh'
+      - name: The system's own PHP, databases, editors and DBeaver, by answering the questions
+        run: |
+          cat > /tmp/t.sh <<'EOF'
+          set -ex
+          rm -rf ~/.config/herd-lite
+          python3 /opt/jahiz/build/test/answer.py 'Which PHP=3' 'Install database servers=1,2,3' 'Install a database app=1' ${EDITORS:+"$EDITORS"} ${DB:+"$DB"} -- bash /opt/jahiz/jahiz.sh
+          /usr/bin/php -m | grep pdo_mysql
+          EOF
+          case '${{ matrix.image }}' in archlinux*) e='' ;; *) e='Install editors=1,2' ;; esac
+          su - dev -c "EDITORS='$e' DB='${{ matrix.answer }}' bash /tmp/t.sh"
+
+  machine:
+    needs: check
+    # A whole machine with its services
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            answers: "'Install fonts=1,2' 'Set up the terminal=2' 'Install editors=1,2,3' 'Install database servers=1' 'Set up which editor=1'"
+          - os: macos-latest
+            answers: "'Which PHP=2' 'Install fonts=1' 'Set up the terminal=3' 'Install editors=1,2' 'Install database servers=1,4,5' 'Install a database app=1' 'Set up which editor=1'"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: jahiz, by answering the questions
+        run: python3 build/test/answer.py ${{ matrix.answers }} -- bash jahiz.sh
+      - name: What it left
+        run: |
+          bash jahiz.sh --check-only
+          if [ "$RUNNER_OS" = macOS ]; then brew services list; d="$HOME/Library/Application Support"; else systemctl is-active redis-server; [ "$(systemctl is-enabled redis-server)" = disabled ]; d="$HOME/.config"; fi
+          for e in Code Cursor; do python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["search.exclude"]["**/vendor"]; print(len(s), "settings")' "$d/$e/User/settings.json"; done
+      - name: Again, nothing left to do
+        run: |
+          bash jahiz.sh --yes --skip-editor | tee out.txt
+          grep -q 'nothing to install' out.txt

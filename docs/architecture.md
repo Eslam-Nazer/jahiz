@@ -31,6 +31,13 @@ Why separate tools instead of one big script:
 
 When you add a tool that should run on a new machine, add one step to `jahiz.ps1`.
 
+## Linux and macOS: `jahiz.sh`
+
+One bash file next to the Windows scripts, not a wrapper around them: it covers both tools (`env` and `editor`), so there is
+one thing to download. It has the same questions, defaults and option names (`--only` for `-Only`), and shares the fonts,
+extensions and editor settings with the Windows scripts by hand: when you change one of those, change it in both.
+Its docs are in [docs/unix/usage.md](unix/usage.md); its CI is `.github/workflows/ci-unix.yml`.
+
 ## Each script is self-contained
 
 Every script works when downloaded alone as a single file (for example with the `irm ... -OutFile` one-liner).
