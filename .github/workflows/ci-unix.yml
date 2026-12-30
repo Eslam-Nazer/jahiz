@@ -2,7 +2,7 @@ name: CI (Linux and macOS)
 
 on:
   push:
-    branches: [main, claude/project-thread-6saejj]
+    branches: [main]
     paths: ['jahiz.sh', 'build/test/**', '.github/workflows/ci-unix.yml']
   pull_request:
     paths: ['jahiz.sh', 'build/test/**', '.github/workflows/ci-unix.yml']
@@ -19,7 +19,6 @@ concurrency:
 
 jobs:
   check:
-    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,12 +29,12 @@ jobs:
           docker run --rm -v "$PWD:/jahiz:ro" bash:3.2 bash -c 'bash -n /jahiz/jahiz.sh && bash /jahiz/jahiz.sh --version && { bash /jahiz/jahiz.sh --check-only; [ $? -le 1 ]; }'
 
   available:
+    needs: check
     # Every package and extension still exists; installs nothing
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-    continue-on-error: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +44,7 @@ jobs:
           exit $rc
 
   clean:
+    needs: check
     # A new system: only what the distribution's image has, a normal user with sudo
     if: github.event_name != 'schedule'
     strategy:
@@ -61,7 +61,6 @@ jobs:
             setup: dnf install -y sudo python3 util-linux
           - image: archlinux:latest
             setup: pacman -Syu --noconfirm sudo python
-    continue-on-error: true
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     steps:
@@ -103,6 +102,7 @@ jobs:
           su - dev -c "EDITORS='$e' DB='${{ matrix.answer }}' bash /tmp/t.sh"
 
   machine:
+    needs: check
     # A whole machine with its services
     if: github.event_name != 'schedule'
     strategy:
@@ -113,7 +113,6 @@ jobs:
             answers: "'Install fonts=1,2' 'Set up the terminal=2' 'Install editors=1,2,3' 'Install database servers=1' 'Set up which editor=1'"
           - os: macos-latest
             answers: "'Which PHP=2' 'Install fonts=1' 'Set up the terminal=3' 'Install editors=1,2' 'Install database servers=1,4,5' 'Install a database app=1' 'Set up which editor=1'"
-    continue-on-error: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

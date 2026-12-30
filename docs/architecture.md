@@ -7,19 +7,23 @@ Docs for a tool live in `docs/<tool>/`.
 
 | Tool | Folder | Job | Docs |
 |---|---|---|---|
-| env | `env/` | Check and install dev tools (PHP environment, Composer, Git, Node.js, NestJS CLI, Docker) | [docs/env/usage.md](env/usage.md) |
+| env | `env/` | Check and install dev tools (PHP environment, Composer, Git, Node.js, NestJS CLI, Docker, PowerShell 7, fonts, terminal) | [docs/env/usage.md](env/usage.md) |
 | editor | `editor/` | Set up Cursor / VS Code extensions and settings | [docs/editor/usage.md](editor/usage.md) |
 
 Why separate tools instead of one big script:
 
 - **One job each.** Smaller scripts are easier to change and test.
 - **Run only what you need.** If the machine already has Herd, run `editor` only.
-- **One zip per tool.** A release ships `jahiz-<tool>-vX.Y.Z.zip` for each tool folder (see [releasing](releasing.md)).
 
 ## One entry point: `jahiz.ps1`
 
 `jahiz.ps1` at the repo root runs the tools in order (`env`, then `editor` with `-SkipEnvCheck`) and passes
-`-Yes`, `-DryRun`, `-Target`, `-Source` through. It is not a tool itself, just the front door:
+`-Yes`, `-DryRun`, `-Only` (env only, skips the editor tool), `-Terminal`, `-Target`, `-Source` through. It is not a tool itself, just the front door:
+
+- **All questions first.** It runs each tool with `-PlanOnly` (asks everything, changes nothing, returns the answers),
+  asks *Start now?*, then runs each tool with `-Plan <answers>`, which asks nothing. `-Planned` tells the editor tool
+  which editors env is about to install. Each tool leaves what the user still has to do in the plan's `Todo`,
+  and `jahiz.ps1` shows it all in one list at the end.
 
 - In a clone it uses `env\` and `editor\` next to it.
 - Downloaded alone, it fetches `jahiz-env.ps1` and `jahiz-editor.ps1` from the release **with its own
@@ -39,7 +43,7 @@ Its docs are in [docs/unix/usage.md](unix/usage.md); its CI is `.github/workflow
 Every script works when downloaded alone as a single file (for example with the `irm ... -OutFile` one-liner).
 So a script cannot import a shared module. The small helpers are **duplicated on purpose** in each script:
 
-`Log`, `Ask-YesNo`, `Ask-Choice`, `Invoke-WithRetry`, `Wait-ForInternet`
+`Log`, `Ask-YesNo`, `Ask-Choice`, `Ask-MultiChoice`, `Invoke-WithRetry`, `Wait-ForInternet`
 
 If you fix a bug in one of them, apply the same fix in every tool.
 
@@ -60,7 +64,7 @@ flowchart LR
 
 - `editor` checks for `php` and `node`. If one is missing it asks: "Run the dev tools setup (env) first?"
 - It looks for env in this order: `../env/jahiz-env.ps1` (clone), the same folder, then a download from the latest release.
-- `env` exits with **0** when PHP and Node.js are both available, **1** otherwise.
+- `env` exits with **0** when everything chosen is installed, **1** when something failed or is missing.
 - `editor` refreshes PATH and continues either way (it warns if something is still missing).
 - `-SkipEnvCheck` turns the whole check off.
 
@@ -74,10 +78,12 @@ flowchart LR
 | Questions | Every question has a default; press Enter to accept it. |
 | Logs | `%LOCALAPPDATA%\jahiz\` (`env-*.log`, `install-*.log`). |
 | Network | Steps are retried (`-MaxRetries`) and the script waits for the internet to come back. |
-| Consent | Never install anything without asking first (unless `-Yes`). |
+| Consent | Never install anything without asking first (unless `-Yes`). Ask everything before the first install, one question per thing, and say up front which steps will need the user. |
 | Check first | Detect what is already on the PC **before** downloading anything. |
-| Pick-any lists | `Ask-MultiChoice`: pick several with `1,3`, Enter for none, `-Yes` picks none. Every item is listed; installed ones show in green as `[installed]` and are skipped if picked. Used for optional, heavy things (editors, databases, GUI clients, DB extensions). |
-| Light on the machine | Optional heavy tools default to No; verify cheaply (files/services, not extra processes); keep only recent logs and backups. |
+| Pick-any lists | `Ask-MultiChoice`: pick several with `1,3`, Enter for the defaults, `0` for none. What is already installed is not listed. |
+| Warnings | `Warn` only for what needs the user's attention; the rest is `Info`. |
+| The end | A *Still to do* list with what is missing and how to fix it; exit `1` when there is one. |
+| Light on the machine | Optional heavy tools are not preselected; verify cheaply (files/services, not extra processes); keep only recent logs and backups. |
 | Logs housekeeping | Only the 10 newest logs per tool and the 5 newest settings backups are kept. |
 
 ## New machine, start to finish
@@ -107,4 +113,5 @@ Skipping the first step is fine: `editor` offers to run `env` automatically when
 5. Write `docs/<tool>/usage.md`.
 6. Add a row to the Tools table in `README.md`.
 7. Add a line under `## [Unreleased]` in `CHANGELOG.md`.
-8. Release packaging picks the new folder up automatically; no workflow change needed.
+8. The release picks up the `.ps1` of the new folder automatically.
+9. If `jahiz.ps1` should run it, support `-PlanOnly` / `-Plan` too.

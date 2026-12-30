@@ -10,6 +10,46 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 ### Added
 - **Linux and macOS**: `jahiz.sh`, one file with the dev tools, fonts, terminal (zsh), editors, databases and the editor setup. Works with Homebrew, apt, dnf and pacman. See [docs/unix/usage.md](docs/unix/usage.md)
 
+## [0.5.2] - 2026-12-30
+
+### Added
+- `-ChooseVersions` for `jahiz.ps1` and `env/`: pick the version of each tool. Without it the latest is installed and nothing is asked
+- Setting up the terminal also makes PowerShell 7 what Windows Terminal opens (its settings are backed up first; the profile is added when Windows Terminal does not list PowerShell 7). Offered on its own when the terminal was set up earlier
+
+### Changed
+- All questions come first, then one *Start now?*, then everything installs without asking. The steps that open a window of their own (Herd's first run, database passwords) are announced before the start and run first
+- One question per thing: no more "install X?" followed by "the latest version?"
+- What is already installed is listed once and not offered again
+- Editor settings: the author's preset is applied as a whole without more questions; for the other sources one list replaces the questions one by one
+- The run ends with a numbered list of what still needs you and how to do it, or "Everything you chose is ready", instead of exit codes
+- `[WARN]` only marks what needs your attention
+- Release page: `jahiz.bat` is the one file to download and is labelled so. The zips and the separate `.bat` files are gone; links used by older downloads keep working
+
+### Fixed
+- PHP and Composer were reported missing right after Herd was set up: Herd adds the `php` command a few seconds after it downloads PHP. The script now waits for the commands themselves
+- Herd's own log was printed into the Jahiz window
+- The editor question offered Cursor as the default when only VS Code was installed, and failed after all the questions. Only editors that are there are offered now
+- `editor/` ended with exit code 0 when it had failed
+
+## [0.5.1] - 2026-12-30
+
+### Fixed
+- Laravel Herd could not be installed ("Installer hash does not match"): its winget package points at a link that always gives the newest Herd, so the checksum goes out of date. Herd now comes from herd.laravel.com, and only runs when it is signed by Beyond Code GmbH. The installer asks one question of its own (a Windows Defender exclusion), and the script says so while it waits
+- A winget checksum mismatch is no longer retried 4 times (it re-downloaded the same file each time)
+- Terminal setup failed on new PowerShell versions ("CompletionPredictor ... Not Found"): they ask Microsoft's registry before the PowerShell Gallery. The Gallery is now asked directly
+- A module that cannot be installed no longer cancels the whole terminal setup; the rest is set up and the summary says what is missing
+
+## [0.5.0] - 2026-12-30
+
+### Added
+- `env/`: PowerShell 7 (`Microsoft.PowerShell`) as an optional tool
+- `env/`: fonts section, pick any: JetBrains Mono, JetBrainsMono Nerd Font. Official releases, checksum verified, installed for the current user only without admin
+- `env/`: terminal setup for PowerShell 7, pick one: suggestions + autocomplete, the same with Oh My Posh, or leave it as it is (`-Terminal suggestions|ohmyposh|none`)
+- `-Only` for `jahiz.ps1` and `env/`: check or install just what you name, e.g. `-Only git,powershell,fonts`
+
+### Fixed
+- The `.bat` files work when downloaded on their own or opened from inside a zip: a missing script is downloaded from the latest release and checked against `SHA256SUMS.txt` (before: "The argument ... to the -File parameter does not exist")
+
 ## [0.4.0] - 2026-11-24
 
 ### Changed
@@ -95,7 +135,10 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 - `-Version` flag, CI checks, `build/bump-version.ps1`
 - Automatic releases: a new `$ScriptVersion` on main creates the tag and the GitHub Release
 
-[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.1...v0.5.2
+[0.5.1]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/Eslam-Nazer/jahiz/compare/v0.2.1...v0.2.2

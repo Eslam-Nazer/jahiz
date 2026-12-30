@@ -15,7 +15,7 @@
 # Everything is inside functions and "main" is the last line, so a download that is cut off runs nothing.
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-JAHIZ_VERSION='0.5.1'
+JAHIZ_VERSION='0.5.2'
 
 usage() {
     cat <<'EOF'
@@ -1515,13 +1515,14 @@ ext_there() {
 }
 
 finish() {
-    local x
+    local x n
     step 'Done'
     [ -z "$HAVE_WORK" ] && [ ${#FAILED[@]} -eq 0 ] && ok 'There was nothing to install.'
     for x in "${RESULTS[@]}"; do ok "$x"; done
     if [ ${#FAILED[@]} -gt 0 ]; then say ''; say 'Not finished:' "$C_RED"; for x in "${FAILED[@]}"; do err "$x"; done; fi
     [ -n "$HAVE_WORK" ] && [ -z "$SKIP_ENV" ] && [ ${#RESULTS[@]} -gt 0 ] && NEXT=('Open a new terminal, so it finds the new tools.' "${NEXT[@]}")
-    if [ ${#NEXT[@]} -gt 0 ]; then say ''; say 'What is left for you:' "$C_CYAN"; for x in "${NEXT[@]}"; do say "  - $x"; done; fi
+    if [ ${#NEXT[@]} -gt 0 ]; then say ''; say 'Still to do:' "$C_YELLOW"; n=0; for x in "${NEXT[@]}"; do n=$((n + 1)); say "  $n. $x"; done
+    elif [ ${#FAILED[@]} -eq 0 ] && [ ${#RESULTS[@]} -gt 0 ]; then say ''; say 'Everything you chose is ready.' "$C_GREEN"; fi
     say ''; say "Log: $LOG_FILE" "$C_GRAY"
     [ ${#FAILED[@]} -eq 0 ]
 }

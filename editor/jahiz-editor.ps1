@@ -5,10 +5,10 @@
   Questions it asks (press Enter for the default):
     1. Install into Cursor, VS Code, or both?
     2. Take your settings from: PhpStorm on this PC / VS Code on this PC / neutral recommended defaults / author's preset?
-    3. Change the color theme? (yes / no)
-    4. Set the PHP interpreter? -> use the latest PHP found, or pick a version from the list?
-    5. Apply performance settings? Recommended editor settings? PhpStorm-style shortcuts? JetBrains icons?
-    6. Add a database extension? (pick any or none)
+    3. Which parts to apply (one list: theme, PHP, performance, editor settings, shortcuts, icons)?
+       Not asked for the author's preset: it is applied as a whole.
+    4. Add a database extension? (pick any or none)
+  Only editors that are installed are offered. After the questions it runs without asking again.
 
   What it does:
   - Checks every extension exists in the right registry (Open VSX for Cursor, Marketplace for VS Code)
@@ -43,11 +43,14 @@ param(
     [switch]$SkipEnvCheck,
     [switch]$DryRun,
     [switch]$Restore,
+    [switch]$PlanOnly,      # used by jahiz.ps1: ask everything, change nothing, return the answers
+    [hashtable]$Plan,       # used by jahiz.ps1: work from those answers without asking
+    [string[]]$Planned = @(),   # used by jahiz.ps1: editors that will be installed first (cursor, code)
     [switch]$Version
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.4.0'
+$ScriptVersion = '0.5.2'
 if ($Version) { Write-Output "jahiz-editor $ScriptVersion"; return }
 if ($Source -eq 'builtin') { $Source = 'author' }   # old name
 
@@ -103,34 +106,27 @@ function Ask-Choice([string]$Question, [string[]]$Options, [int]$Default = 1) {
     }
 }
 
-function Ask-MultiChoice([string]$Question, [string[]]$Options, [bool[]]$Installed = @()) {
-    # Returns the 0-based indexes picked; Enter (or -Yes) picks nothing.
-    # Items flagged in $Installed are listed in green as [installed]; picking one just reports it.
-    if ($Yes) { return @() }
+function Ask-MultiChoice([string]$Question, [string[]]$Options, [int[]]$Default = @()) {
+    # Returns the 0-based indexes picked. Enter (or -Yes) picks $Default.
+    if ($Yes) { return $Default }
     Write-Host ''
     Write-Host $Question -ForegroundColor Cyan
-    for ($i = 0; $i -lt $Options.Count; $i++) {
-        if ($i -lt $Installed.Count -and $Installed[$i]) { Write-Host ("  {0}) {1}   [installed]" -f ($i + 1), $Options[$i]) -ForegroundColor Green }
-        else { Write-Host ("  {0}) {1}" -f ($i + 1), $Options[$i]) }
-    }
+    for ($i = 0; $i -lt $Options.Count; $i++) { Write-Host ("  {0}) {1}" -f ($i + 1), $Options[$i]) }
+    $hint = if ($Default.Count) { "Enter for $(@($Default | ForEach-Object { $_ + 1 }) -join ','), 0 for none" } else { 'Enter for none' }
     while ($true) {
-        $a = Read-Host 'Numbers separated by commas (e.g. 1,3), Enter for none'
-        if ($null -eq $a) { return @() }
+        $a = Read-Host "Numbers separated by commas (e.g. 1,3), $hint"
+        if ($null -eq $a) { return $Default }   # no console input (piped / closed)
         $a = $a.Trim()
-        if (-not $a) { return @() }
+        if (-not $a) { return $Default }
+        if ($a -eq '0') { return @() }
         $res = @(); $valid = $true
         foreach ($n in ($a -split '[,\s]+' | Where-Object { $_ })) {
             $k = 0
             if ([int]::TryParse($n, [ref]$k) -and $k -ge 1 -and $k -le $Options.Count) { if ($res -notcontains ($k - 1)) { $res += ($k - 1) } }
             else { $valid = $false }
         }
-        if (-not $valid) { Write-Host '  Please use numbers from the list.' -ForegroundColor Yellow; continue }
-        $out = @()
-        foreach ($k in $res) {
-            if ($k -lt $Installed.Count -and $Installed[$k]) { Write-Host "  $(($Options[$k] -split '\s{2,}')[0]) is already installed, skipped." -ForegroundColor Green }
-            else { $out += $k }
-        }
-        return $out
+        if ($valid) { return $res }
+        Write-Host '  Please use numbers from the list.' -ForegroundColor Yellow
     }
 }
 
@@ -577,14 +573,24 @@ $Editors = @{
 }
 foreach ($k in @($Editors.Keys)) { $Editors[$k].Cli = Find-Cli $k }
 
-if (-not $Target) {
-    $c = Ask-Choice 'Where do you want to install the extensions?' @(
-        ("Cursor   {0}" -f $(if ($Editors.cursor.Cli) { '(found)' } else { '(NOT found)' })),
-        ("VS Code  {0}" -f $(if ($Editors.code.Cli)   { '(found)' } else { '(NOT found)' })),
-        'Both') 1
-    $Target = @('cursor', 'code', 'both')[$c - 1]
+function Select-Targets {
+    # Which editors to set up. Only the ones that are installed (or will be, a moment before this tool runs).
+    $have = @('cursor', 'code' | Where-Object { $Editors[$_].Cli -or $_ -in $Planned })
+    if ($Target) {
+        $want = if ($Target -eq 'both') { @('cursor', 'code') } else { @($Target) }
+        foreach ($k in $want | Where-Object { $_ -notin $have }) {
+            Warn "$($Editors[$k].Label) was not found, so it is skipped. If it is installed: open it, press Ctrl+Shift+P, choose 'Install ""$k"" command in PATH', then run this again."
+        }
+        return @($want | Where-Object { $_ -in $have })
+    }
+    if (-not $have.Count) { Info 'VS Code and Cursor are not installed, so there is no editor to set up.'; return @() }
+    if ($have.Count -eq 1) {
+        if (Ask-YesNo "Set up $($Editors[$have[0]].Label) (extensions + settings)?" $true) { return $have }
+        return @()
+    }
+    $c = Ask-Choice 'Which editor should I set up (extensions + settings)?' @('Cursor', 'VS Code', 'Both', 'None') 1
+    return @(@('cursor'), @('code'), @('cursor', 'code'), @())[$c - 1]
 }
-$targets = if ($Target -eq 'both') { @('cursor', 'code') } else { @($Target) }
 
 # ---------------------------------------------------------------------------
 # -DryRun: check every extension in the catalogue (existence + deprecation); change nothing
@@ -597,7 +603,7 @@ if ($DryRun) {
     }
     foreach ($k in $ThemeMap.Keys) { $slots += @{ Name = "Theme for '$k'"; Ids = $ThemeMap[$k]; Optional = $true } }
     $bad = 0
-    foreach ($t in $targets) {
+    foreach ($t in $(if ($Target -in 'cursor', 'code') { $Target } else { 'cursor', 'code' })) {
         $ed = $Editors[$t]
         Step "Dry run: $($ed.Label) ($($ed.Registry))"
         Wait-ForInternet $ed.Host
@@ -621,7 +627,9 @@ if ($DryRun) {
 # -Restore: put back settings.json / keybindings.json from a backup made by this script
 # ---------------------------------------------------------------------------
 if ($Restore) {
-    foreach ($t in $targets) {
+    # From the backup files, so the editor's command is not needed
+    if (-not $Target) { $Target = @('cursor', 'code', 'both')[(Ask-Choice 'Restore the settings of which editor?' @('Cursor', 'VS Code', 'Both') $(if ($Editors.cursor.Cli) { 1 } else { 2 })) - 1] }
+    foreach ($t in $(if ($Target -eq 'both') { 'cursor', 'code' } else { $Target })) {
         $ed = $Editors[$t]
         Step "Restore: $($ed.Label)"
         $baks = @(Get-ChildItem $ed.UserDir -File -Filter '*.json.bak-*' -ErrorAction SilentlyContinue |
@@ -676,7 +684,7 @@ function Find-EnvScript {
     }
 }
 
-if (-not $SkipEnvCheck) {
+if (-not $SkipEnvCheck -and -not $Plan -and -not $PlanOnly) {
     $missing = @()
     if (-not (Get-Command php -ErrorAction SilentlyContinue))  { $missing += 'PHP (Herd / Laragon)' }
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) { $missing += 'Node.js' }
@@ -699,96 +707,119 @@ if (-not $SkipEnvCheck) {
 }
 
 # ---------------------------------------------------------------------------
-# Source question: where do the settings come from?
+# All the questions. The answers are a plan: jahiz.ps1 asks first and runs this tool with it later.
 # ---------------------------------------------------------------------------
+$Parts = @(
+    @{ Key = 'theme';     Name = 'Color theme' }
+    @{ Key = 'php';       Name = 'PHP interpreter          (validation + Xdebug)' }
+    @{ Key = 'perf';      Name = 'Performance settings     (no file watching/search in vendor, node_modules, storage, dist; Jest on demand; GitLens code lens off)' }
+    @{ Key = 'prefs';     Name = 'Editor settings          (Pint for PHP, Prettier for TS/JS/Vue, Intelephense, breadcrumbs, auto save on focus change)' }
+    @{ Key = 'shortcuts'; Name = 'PhpStorm-style shortcuts (Double Shift = search, Alt+Home = nav bar, Ctrl+Alt+N = new file at path)' }
+    @{ Key = 'icons';     Name = 'JetBrains-style file icons' }
+)
+
+function Get-SourceProfile([string]$Key) {
+    switch ($Key) {
+        'phpstorm' { return Get-PhpStormProfile }
+        'vscode'   { return Get-VsCodeProfile }
+        'author'   { return Get-PresetProfile $AuthorPreset "author's preset" }
+        default    { return Get-PresetProfile $RecommendedPreset 'recommended defaults' }
+    }
+}
+function Test-HasTheme($Prof) { return [bool]($Prof.ColorScheme -and ($Prof.ThemeExtIds.Count -or $Prof.ThemeLabel)) }
+
+function Get-Plan {
+    $p = @{ Targets = @(Select-Targets); Source = ''; Parts = @(); Php = ''; Db = @(); Todo = @() }
+    if (-not $p.Targets.Count) { return $p }
+
+    if (-not $SkipSettings) {
+        $psProf = Get-PhpStormProfile
+        $opts = @(); $keys = @()
+        if ($psProf) { $opts += "PhpStorm on this PC    ($(Split-Path $psProf.Dir -Leaf): keymap, your shortcuts, theme, UI, PHP)"; $keys += 'phpstorm' }
+        if ($p.Targets -contains 'cursor' -and (Get-VsCodeProfile)) { $opts += 'VS Code on this PC     (copy its settings.json + keybindings.json into Cursor)'; $keys += 'vscode' }
+        $opts += 'Recommended defaults   (neutral: keeps your theme and layout)'; $keys += 'recommended'
+        $opts += "Author's preset        (applied as a whole: poimandres theme, compact tabs, smooth caret, PhpStorm-style shortcuts, JetBrains icons, performance and editor settings)"; $keys += 'author'
+
+        $p.Source = $Source
+        if (-not $p.Source -or $keys -notcontains $p.Source) {
+            if ($Source) { Warn "Source '$Source' is not available on this PC." }
+            $p.Source = $keys[(Ask-Choice 'Where should I take your editor settings from?' $opts 1) - 1]
+        }
+        $prof = Get-SourceProfile $p.Source
+        $offer = @($Parts | Where-Object { $_.Key -ne 'theme' -or (Test-HasTheme $prof) })
+        if ($p.Source -eq 'author') { $p.Parts = @($offer | ForEach-Object { $_.Key }) }
+        else {
+            $labels = @($offer | ForEach-Object { if ($_.Key -eq 'theme') { "$($_.Name)              ('$($prof.ColorScheme)')" } else { $_.Name } })
+            $p.Parts = @(Ask-MultiChoice 'What should I apply?' $labels @(0..($offer.Count - 1)) | ForEach-Object { $offer[$_].Key })
+            $cands = @(Get-PhpCandidates $prof)
+            if ($p.Parts -contains 'php' -and $cands.Count -gt 1) {
+                $p.Php = $cands[(Ask-Choice 'Which PHP should the editor use?' @($cands | ForEach-Object { "PHP $($_.Version)   $($_.Path)" }) 1) - 1].Path
+            }
+        }
+    }
+
+    # Database extensions that are not there yet
+    $offer = @($DbExtensionChoices | Where-Object {
+        $id = $_.Ids[0]
+        @($p.Targets | Where-Object { -not (Test-ExtensionInstalled $Editors[$_].ExtDir $id) }).Count
+    })
+    if ($offer.Count) {
+        $p.Db = @(Ask-MultiChoice 'Add a database extension to the editor?' @($offer | ForEach-Object { $_.Name }) | ForEach-Object { $offer[$_].Ids[0] })
+    }
+    return $p
+}
+
+if (-not $Plan) {
+    $Plan = Get-Plan
+    if (-not $Plan.Targets.Count -and -not $PlanOnly) {
+        Info 'Nothing was changed.'
+        exit $(if ($Target) { 1 } else { 0 })
+    }
+}
+if ($PlanOnly) { return $Plan }
+
+# ---------------------------------------------------------------------------
+# From the plan to what gets installed and written
+# ---------------------------------------------------------------------------
+$targets = @($Plan.Targets)
 $Prof = $null
-$ApplyTheme = $false
 $PhpPick = $null
-$ApplyPerf = $false; $ApplyPrefs = $false; $ApplyShortcuts = $false; $ApplyIcons = $true
+$ApplyTheme     = $Plan.Parts -contains 'theme'
+$ApplyPerf      = $Plan.Parts -contains 'perf'
+$ApplyPrefs     = $Plan.Parts -contains 'prefs'
+$ApplyShortcuts = $Plan.Parts -contains 'shortcuts'
+$ApplyIcons     = $SkipSettings -or $Plan.Parts -contains 'icons'
 
 if (-not $SkipSettings) {
     Step 'Settings source'
-    $psProf = Get-PhpStormProfile
-    $vsProf = if ($targets -contains 'cursor') { Get-VsCodeProfile } else { $null }
-
-    $opts = @(); $keys = @()
-    if ($psProf) { $opts += "PhpStorm on this PC  ($(Split-Path $psProf.Dir -Leaf): keymap, your shortcuts, theme, UI, PHP)"; $keys += 'phpstorm' }
-    if ($vsProf) { $opts += "VS Code on this PC   (copy its settings.json + keybindings.json into Cursor)"; $keys += 'vscode' }
-    $opts += "Recommended defaults  (neutral: keeps your theme, layout and shortcuts)"; $keys += 'recommended'
-    $opts += "Author's preset       (poimandres theme, compact tabs, smooth caret)"; $keys += 'author'
-
-    $pick = $Source
-    if (-not $pick -or $keys -notcontains $pick) {
-        if ($Source) { Warn "Source '$Source' is not available on this PC." }
-        $pick = $keys[(Ask-Choice 'Where should I take your editor settings from?' $opts 1) - 1]
-    }
-    $Prof = switch ($pick) {
-        'phpstorm' { $psProf }
-        'vscode'   { $vsProf }
-        'author'   { Get-PresetProfile $AuthorPreset "author's preset" }
-        default    { Get-PresetProfile $RecommendedPreset 'recommended defaults' }
-    }
+    $Prof = Get-SourceProfile $Plan.Source
     Ok "Using settings from: $($Prof.Source)"
     if ($Prof.Dir) { Info "Folder: $($Prof.Dir)" }
     if ($Prof.Source -eq 'PhpStorm') {
         Info "Active keymap: $($Prof.Keymap)  (based on: $($Prof.BaseKeymap))"
         Info ("Custom shortcuts: {0}, removed shortcuts: {1}" -f $Prof.Shortcuts.Count, $Prof.Removed.Count)
     }
-
     # Keymap: only add the IntelliJ keymap when the source is NOT VS Code-based
-    if ($Prof.BaseKeymap -like 'VSCode*') {
-        Ok "Keymap is VS Code-based -> keeping native VS Code shortcuts (no IntelliJ keymap)."
-        $Catalog = @($Catalog | Where-Object { $_.Role -ne 'keymap' })
+    if ($Prof.BaseKeymap -like 'VSCode*') { $Catalog = @($Catalog | Where-Object { $_.Role -ne 'keymap' }) }
+
+    if ($ApplyTheme -and $Prof.ThemeExtIds.Count) {
+        $Catalog += @{ Name = "Color theme ($($Prof.ColorScheme))"; Ids = $Prof.ThemeExtIds; Role = 'theme' }
+    } elseif ($Prof.ColorScheme -and -not (Test-HasTheme $Prof)) {
+        Info "No known VS Code equivalent for color scheme '$($Prof.ColorScheme)'; theme left unchanged."
     }
 
-    # Theme question
-    if ($Prof.ColorScheme -and ($Prof.ThemeExtIds.Count -or $Prof.ThemeLabel)) {
-        $ApplyTheme = Ask-YesNo "Change the editor color theme to '$($Prof.ColorScheme)'?" $true
-        if ($ApplyTheme -and $Prof.ThemeExtIds.Count) {
-            $Catalog += @{ Name = "Color theme ($($Prof.ColorScheme))"; Ids = $Prof.ThemeExtIds; Role = 'theme' }
-        }
-        if (-not $ApplyTheme) { Info 'Keeping your current color theme.' }
-    } elseif ($Prof.ColorScheme) {
-        Warn "No known VS Code equivalent for color scheme '$($Prof.ColorScheme)'; theme left unchanged."
+    if ($Plan.Parts -contains 'php') {
+        $cands = @(Get-PhpCandidates $Prof)
+        $PhpPick = $cands | Where-Object { $_.Path -eq $Plan.Php } | Select-Object -First 1
+        if (-not $PhpPick) { $PhpPick = $cands | Select-Object -First 1 }   # the latest
+        if ($PhpPick) { Ok "PHP: $($PhpPick.Version)  ($($PhpPick.Path))" }
+        else { Info 'No PHP found (PhpStorm, Herd or PATH); skipping the PHP setting.' }
     }
-
-    # PHP question: change it? latest or pick a version?
-    $cands = @(Get-PhpCandidates $Prof)
-    if ($cands.Count) {
-        if (Ask-YesNo "Set the PHP interpreter for the editor (validation + Xdebug)?" $true) {
-            if ($cands.Count -eq 1 -or (Ask-YesNo "Use the latest PHP found ($($cands[0].Version))?" $true)) {
-                $PhpPick = $cands[0]
-            } else {
-                $i = Ask-Choice 'Which PHP version?' @($cands | ForEach-Object { "PHP $($_.Version)   $($_.Path)" }) 1
-                $PhpPick = $cands[$i - 1]
-            }
-            Ok "PHP: $($PhpPick.Version)  ($($PhpPick.Path))"
-        } else { Info 'PHP interpreter left unchanged.' }
-    } else {
-        Info 'No PHP interpreter found (PhpStorm, Herd or PATH); skipping PHP setting.'
-    }
-
-    # Opinionated settings: ask instead of applying silently
-    $ApplyPerf      = Ask-YesNo "Apply performance settings? (no file watching/search in vendor, node_modules, storage, dist; Jest on demand; GitLens code lens off)" $true
-    $ApplyPrefs     = Ask-YesNo "Apply recommended editor settings? (Pint for PHP, Prettier for TS/JS/Vue, Intelephense as the PHP engine, breadcrumbs nav bar, auto save on focus change, linked tag editing)" $true
-    $ApplyShortcuts = Ask-YesNo "Add PhpStorm-style shortcuts? (Double Shift = search, Alt+Home = nav bar, Ctrl+Alt+N = new file at path)" $true
-    $ApplyIcons     = Ask-YesNo "Use JetBrains-style file icons?" $true
-    if (-not $ApplyIcons) { $Catalog = @($Catalog | Where-Object { $_.Role -ne 'icons' }) }
 }
+if (-not $ApplyIcons) { $Catalog = @($Catalog | Where-Object { $_.Role -ne 'icons' }) }
 
-# ---------------------------------------------------------------------------
-# Database extension question (checked first: already-installed ones are marked)
-# ---------------------------------------------------------------------------
-$dbHave = @(foreach ($c in $DbExtensionChoices) {
-    $h = $false
-    foreach ($t in $targets) { if (Test-ExtensionInstalled $Editors[$t].ExtDir $c.Ids[0]) { $h = $true } }
-    $h
-})
-$dbPicked = @(Ask-MultiChoice 'Add a database extension to the editor? (pick any or none)' @($DbExtensionChoices | ForEach-Object { $_.Name }) $dbHave)
-foreach ($i in $dbPicked) {
-    $c = $DbExtensionChoices[$i]
-    $label = ($c.Name -split '\s{2,}')[0]
-    $Catalog += @{ Name = "Database: $label"; Ids = $c.Ids }
+foreach ($c in $DbExtensionChoices | Where-Object { $_.Ids[0] -in $Plan.Db }) {
+    $Catalog += @{ Name = "Database: $(($c.Name -split '\s{2,}')[0])"; Ids = $c.Ids }
     foreach ($w in @($c.With)) { if ($w) { $Catalog += @{ Name = "Database: $w"; Ids = @($w) } } }
 }
 
@@ -796,12 +827,14 @@ foreach ($i in $dbPicked) {
 # Main
 # ---------------------------------------------------------------------------
 $summary = @()
+$todo = @()      # what the user still has to do, shown at the very end
 
 foreach ($t in $targets) {
     $ed = $Editors[$t]
     Step "$($ed.Label)"
-    if (-not $ed.Cli) {
-        Err "$($ed.Label) CLI not found. In $($ed.Label): Ctrl+Shift+P -> 'Install ""$t"" command in PATH', then re-run."
+    if (-not $ed.Cli) {   # was going to be installed a moment ago
+        Err "$($ed.Label) was not found, so it was not set up."
+        $todo += "$($ed.Label) is not set up: install it and open it once, then run this again"
         continue
     }
     Info "CLI: $($ed.Cli)"
@@ -830,7 +863,7 @@ foreach ($t in $targets) {
 
         $pick = Resolve-Slot $slot $ed.Registry
         if (-not $pick -and $slot.Role -eq 'theme') {
-            Warn "$($slot.Name): not available in $($ed.Registry); the color theme is left unchanged in $($ed.Label)."
+            Info "$($slot.Name): not available in $($ed.Registry); the color theme is left unchanged in $($ed.Label)."
             $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = ($slot.Ids -join ' / '); Status = 'skipped: theme not in this registry' }
             continue
         }
@@ -951,7 +984,10 @@ foreach ($t in $targets) {
         }
         Write-Json $settingsPath $s
         Ok "settings.json updated"
-    } catch { Err "settings.json not changed (parse error?): $($_.Exception.Message)" }
+    } catch {
+        Err "settings.json not changed (parse error?): $($_.Exception.Message)"
+        $todo += "$($ed.Label): settings were not applied; check $settingsPath, then run this again"
+    }
 
     # ------------------- keybindings.json -------------------
     $kbPath = Join-Path $ed.UserDir 'keybindings.json'
@@ -992,15 +1028,28 @@ foreach ($t in $targets) {
         }
         Write-Json $kbPath ([object[]]$kb.ToArray())
         Ok $(if ($ApplyShortcuts) { 'keybindings.json updated (Double Shift = search, Alt+Home = nav bar, Ctrl+Alt+N = new file at path)' } else { 'keybindings.json updated' })
-    } catch { Err "keybindings.json not changed: $($_.Exception.Message)" }
+    } catch {
+        Err "keybindings.json not changed: $($_.Exception.Message)"
+        $todo += "$($ed.Label): shortcuts were not applied; check $kbPath, then run this again"
+    }
 
     if ($t -eq 'cursor') {
-        Warn "Cursor keeps its own AI shortcuts (Ctrl+K, Ctrl+L, Ctrl+I)."
+        Info "Cursor keeps its own AI shortcuts (Ctrl+K, Ctrl+L, Ctrl+I)."
     }
 }
 
 # ---------------------------------------------------------------------------
 Step 'Summary'
-$summary | Format-Table -AutoSize | Out-String -Width 200 | ForEach-Object { Log $_ 'White' }
-Log "Log file: $LogFile" 'DarkGray'
-Log "Restart the editor to load everything. Re-run this script any time; it skips what is already installed." 'Cyan'
+$summary | Format-Table -AutoSize | Out-String -Width 200 | ForEach-Object { Log $_.TrimEnd() 'White' }
+$failed = @($summary | Where-Object { $_.Status -cmatch '^FAILED' })
+foreach ($g in $failed | Group-Object Editor) { $todo += "$($g.Name): these extensions did not install, run this again to retry: $(@($g.Group | ForEach-Object { $_.Extension }) -join ', ')" }
+$Plan.Todo = @($todo)   # jahiz.ps1 shows these again at the very end
+if (-not $PSBoundParameters.ContainsKey('Plan')) {
+    if ($todo.Count) {
+        Log "`nStill to do:" 'Yellow'
+        foreach ($x in $todo) { Log "  - $x" 'Yellow' }
+    } else { Log "`nThe editor is ready." 'Green' }
+    Log 'Restart the editor to load everything. Run this again any time; it skips what is already installed.' 'Cyan'
+}
+Log "`nLog file: $LogFile" 'DarkGray'
+if ($todo.Count) { exit 1 } else { exit 0 }

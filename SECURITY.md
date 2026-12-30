@@ -16,7 +16,7 @@ Include what you found, the version (`-Version`), and steps to reproduce.
 ## What the scripts do for safety
 
 - **Verified downloads:** every release has a `SHA256SUMS.txt`. `jahiz.ps1` verifies the tools against it before running them.
-- **Composer installer:** runs only when it has a valid Authenticode signature.
+- **Composer and Herd installers:** run only when they have a valid Authenticode signature (Herd's must be from Beyond Code GmbH).
 - **Trusted sources only:** installs come from winget (official publishers' packages), Open VSX / VS Code Marketplace, npm, and official vendor installers.
 - **No passwords:** database installers run interactively, so you set the passwords yourself. The scripts never see or store passwords.
 - **Logs contain no secrets.**
