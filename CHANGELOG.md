@@ -7,6 +7,8 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-30
+
 ### Fixed
 - Laravel Herd could not be installed ("Installer hash does not match"): its winget package points at a link that always gives the newest Herd, so the checksum goes out of date. Herd now comes from herd.laravel.com, and only runs when it is signed by Beyond Code GmbH
 - A winget checksum mismatch is no longer retried 4 times (it re-downloaded the same file each time)
@@ -107,7 +109,8 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 - `-Version` flag, CI checks, `build/bump-version.ps1`
 - Automatic releases: a new `$ScriptVersion` on main creates the tag and the GitHub Release
 
-[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.2.2...v0.3.0

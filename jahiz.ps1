@@ -36,7 +36,7 @@ param(
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.5.0'
+$ScriptVersion = '0.5.1'
 if ($Version) { Write-Output "jahiz $ScriptVersion"; return }
 
 $ErrorActionPreference = 'Stop'

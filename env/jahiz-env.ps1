@@ -56,7 +56,7 @@ param(
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.5.0'
+$ScriptVersion = '0.5.1'
 if ($Version) { Write-Output "jahiz-env $ScriptVersion"; return }
 
 $ErrorActionPreference = 'Continue'
@@ -250,7 +250,7 @@ $PhpEnvs = @(
     @{ Key = 'herd';    Name = 'Laravel Herd'; Detect = { Find-Herd };    Url = 'https://herd.laravel.com/windows'
        # Not from winget: its package points at this same always-newest link, so its checksum is out of date after
        # every Herd release and winget refuses the file. The publisher's signature is checked instead.
-       Direct = @{ Url = 'https://herd.laravel.com/download/windows'; Args = '/S'; Signer = 'Beyond Code GmbH' } }
+       Direct = @{ Url = 'https://herd.laravel.com/download/windows'; Args = '/S'; Signer = 'Beyond Code GmbH'; Size = ' (about 400 MB, this can take a few minutes)' } }
     @{ Key = 'laragon'; Name = 'Laragon';      Detect = { Find-Laragon }; Winget = @('LeNgocKhoa.Laragon');            Url = 'https://laragon.org/download/' }
 )
 $Tools = @(
@@ -376,7 +376,7 @@ function Install-Direct($tool) {
     # Official installer for tools without a (working) winget package. The file must carry a valid Authenticode signature.
     $file = Join-Path $env:TEMP "jahiz-$($tool.Key)-setup.exe"
     $ProgressPreference = 'SilentlyContinue'   # the progress bar makes big downloads very slow in PowerShell 5.1
-    Info "Downloading the official $($tool.Name) installer: $($tool.Direct.Url)"
+    Info "Downloading the official $($tool.Name) installer$($tool.Direct.Size): $($tool.Direct.Url)"
     Invoke-WithRetry { Invoke-WebRequest -Uri $tool.Direct.Url -OutFile $file -UseBasicParsing -TimeoutSec 1800 -ErrorAction Stop } "Download $($tool.Name)" ([uri]$tool.Direct.Url).Host
     $sig = Get-AuthenticodeSignature -FilePath $file
     if ($sig.Status -ne 'Valid') {
