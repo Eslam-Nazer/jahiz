@@ -10,7 +10,7 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 ## [0.5.1] - 2026-12-30
 
 ### Fixed
-- Laravel Herd could not be installed ("Installer hash does not match"): its winget package points at a link that always gives the newest Herd, so the checksum goes out of date. Herd now comes from herd.laravel.com, and only runs when it is signed by Beyond Code GmbH
+- Laravel Herd could not be installed ("Installer hash does not match"): its winget package points at a link that always gives the newest Herd, so the checksum goes out of date. Herd now comes from herd.laravel.com, and only runs when it is signed by Beyond Code GmbH. The installer asks one question of its own (a Windows Defender exclusion), and the script says so while it waits
 - A winget checksum mismatch is no longer retried 4 times (it re-downloaded the same file each time)
 - Terminal setup failed on new PowerShell versions ("CompletionPredictor ... Not Found"): they ask Microsoft's registry before the PowerShell Gallery. The Gallery is now asked directly
 - A module that cannot be installed no longer cancels the whole terminal setup; the rest is set up and the summary says what is missing

@@ -469,6 +469,7 @@ function Invoke-Herd([string[]]$HerdArgs, [string]$What) {
 }
 
 $HerdWaitSeconds = 600   # how long to wait for Herd's first-run setup
+$script:HerdWaited = $false
 
 function Test-EnterPressed {
     # True if the user pressed Enter (only in a real console; piped input -> False)
@@ -479,6 +480,8 @@ function Test-EnterPressed {
 function Wait-HerdReady {
     # Herd's installer only installs the app; PHP is downloaded the first time Herd is opened.
     if ((Get-HerdPhpInstalled).Count) { return $true }
+    if ($script:HerdWaited) { return $false }   # wait once per run; the PHP versions step must not start over
+    $script:HerdWaited = $true
     $h = Find-Herd
     if ($h -and $h.Path -like '*.exe') {
         Info 'Opening Herd: finish its first-run setup there (it downloads PHP and adds it to PATH).'

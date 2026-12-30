@@ -154,7 +154,7 @@ jobs:
   diag:
     # Temporary: removed before merging
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
@@ -178,7 +178,7 @@ jobs:
           "@
           (Get-Content env/jahiz-env.ps1 -Raw).Replace('$HerdWaitSeconds = 600', '$HerdWaitSeconds = 60') | Set-Content env/t.ps1 -Encoding ascii
           $p = Start-Process powershell -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File env\t.ps1 -Yes -Terminal none' -PassThru -NoNewWindow; $null = $p.Handle
-          foreach ($n in 1..45) {
+          foreach ($n in 1..100) {
             if ($p.WaitForExit(10000)) { break }
             $h = [W]::FindWindow('#32770', 'Herd Setup')
             if ($h -ne [IntPtr]::Zero) { Write-Host '##### answering No'; [W]::All() | Select-String 'Static|Button' | Out-Host; $null = [W]::PostMessage($h, 0x111, [IntPtr]7, [IntPtr]::Zero) }
