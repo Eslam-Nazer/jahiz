@@ -156,7 +156,8 @@ jobs:
       - name: Windows Terminal opens PowerShell 7 (from Windows PowerShell 5.1; comments and other profiles stay)
         shell: powershell
         run: |
-          $f = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
+          # The folder of the Preview edition: the normal one runs on this machine and rewrites its own file
+          $f = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json"
           New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
           Set-Content $f @'
           { // my settings
