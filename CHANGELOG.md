@@ -7,6 +7,8 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
 ### Added
 - `env/`: PowerShell 7 (`Microsoft.PowerShell`) as an optional tool
 - `env/`: fonts section, pick any: JetBrains Mono, JetBrainsMono Nerd Font. Official releases, checksum verified, installed for the current user only without admin
@@ -101,7 +103,8 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 - `-Version` flag, CI checks, `build/bump-version.ps1`
 - Automatic releases: a new `$ScriptVersion` on main creates the tag and the GitHub Release
 
-[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/Eslam-Nazer/jahiz/compare/v0.2.1...v0.2.2
