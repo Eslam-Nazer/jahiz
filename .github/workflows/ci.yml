@@ -134,9 +134,9 @@ jobs:
           }
           $text = Get-Content $prof -Raw
           if ($text -notmatch '\$mine = 1' -or ([regex]::Matches($text, '>>> jahiz: terminal')).Count -ne 1) { Write-Host $text; exit 1 }
-          $found = pwsh -Command '$mine; (Get-Module -ListAvailable CompletionPredictor, posh-git).Name -join ","'
+          $found = pwsh -Command 'Write-Output mine=$mine; (Get-Module -ListAvailable CompletionPredictor, posh-git).Name'   # no double quotes: 5.1 drops them
           Write-Host $found
-          if ("$found" -notmatch 'CompletionPredictor' -or "$found" -notmatch 'posh-git') { exit 1 }
+          if ("$found" -notmatch 'mine=1' -or "$found" -notmatch 'CompletionPredictor' -or "$found" -notmatch 'posh-git') { exit 1 }
 
       - name: jahiz -Terminal ohmyposh (switches the block, installs Oh My Posh and the Nerd Font)
         shell: pwsh
