@@ -1,7 +1,7 @@
 # Env tool: usage
 
 `env/jahiz-env.ps1` checks the dev tools a Laravel + NestJS machine needs and installs the missing ones.
-It asks before every install.
+It asks all its questions first, shows what it is going to do, and installs after you say *Start now*.
 
 ## Run
 
@@ -16,6 +16,7 @@ Or double-click the `.bat` launcher in `env\`.
 | `-CheckOnly` | switch | Report what is installed or missing; install nothing. |
 | `-DryRun` | switch | Check that every package id / installer / npm package is still available; install nothing (see [Dry run](#dry-run)). |
 | `-Only` | `composer`, `git`, `node`, `nest`, `docker`, `powershell`, `fonts`, `terminal` (comma-separated) | Check / install just these; everything else is skipped (see [Only some tools](#only-some-tools)). |
+| `-ChooseVersions` | switch | Ask which version of each tool to install. Without it the latest is installed. |
 | `-Terminal` | `suggestions`, `ohmyposh`, `none` | Answer the terminal question (see [Terminal](#terminal)). |
 | `-Yes` | switch | Accept every default: installs everything missing except optional tools (Docker, PowerShell 7, fonts, terminal, editors, databases, GUI clients), Herd for PHP, latest versions. |
 | `-MaxRetries` | number (default 4) | Retries per network step. |
@@ -37,18 +38,29 @@ Examples:
 .\env\jahiz-env.ps1 -DryRun
 ```
 
-## What it checks, in order
+## How a run goes
+
+1. **Check:** one list of what is already on this PC. Those things are not offered again.
+2. **Questions:** PHP environment, tools, fonts, terminal, editors, databases, GUI clients. One question per list;
+   the needed tools are preselected (Enter takes them, `0` takes none).
+3. **Plan:** what will be installed, and lines marked `[YOU]` for the steps where a window will need you.
+4. **Install:** nothing more is asked. What needs you (Herd's first run, database passwords) comes first.
+5. **Summary:** the result of each item, then **Still to do** with what is missing and how to fix it.
+
+`[WARN]` means something needs your attention; everything else is `[..]`.
+
+## What it checks
 
 | # | Tool | How it is detected | How it is installed | Notes |
 |---|---|---|---|---|
 | 1 | PHP environment | Herd (`Herd.exe` or `~\.config\herd\bin`), Laragon (`laragon.exe` in `C:\laragon`, `D:\laragon`, `~\laragon`) | Herd: official installer from herd.laravel.com, signature checked; Laragon: winget `LeNgocKhoa.Laragon`; or official PHP | You pick **one** (see below). Warns if both are installed. |
-| 2 | PHP versions | Herd's `php*` folders | `herd php:install <ver>` | Only when Herd is installed or chosen. |
+| 2 | PHP versions | Herd's `php*` folders | `herd php:install <ver>` | Only with `-ChooseVersions`, when Herd is installed. Otherwise the version Herd comes with is used. |
 | 3 | PHP | `php --version` | Comes with Herd / Laragon / official PHP | Not installed on its own. |
 | 4 | Composer | `composer --version` | Official `Composer-Setup.exe` from getcomposer.org (no winget package exists); its Authenticode signature must be valid before it runs | Comes with Herd / Laragon. Needs PHP first. |
 | 5 | Git | `git --version` | winget `Git.Git` | |
 | 6 | Node.js (+npm) | `node --version` | `herd node:install` with Herd, otherwise winget `OpenJS.NodeJS.LTS` | |
 | 7 | NestJS CLI | `nest --version` | `npm install -g @nestjs/cli` | Needs Node.js first. |
-| 8 | Docker Desktop | `docker --version` | winget `Docker.DockerDesktop` | **Optional** (question defaults to No, `-Yes` skips it): ~1 GB, needs WSL 2, free for personal use and small companies only. Restart Windows afterwards. |
+| 8 | Docker Desktop | `docker --version` | winget `Docker.DockerDesktop` | **Optional** (not preselected, `-Yes` skips it): ~1 GB, needs WSL 2, free for personal use and small companies only. Restart Windows afterwards. |
 | 9 | PowerShell 7 | `pwsh --version` | winget `Microsoft.PowerShell` | **Optional**. Installs next to the built-in Windows PowerShell; start it with `pwsh`. |
 | 10 | Fonts | Windows font list (this user or all users) | Official zip from GitHub, SHA-256 checked | **Optional**, pick any (see [Fonts](#fonts)). |
 | 11 | Terminal | Marked block in the PowerShell 7 profile | PowerShell Gallery modules, winget `JanDeDobbeleer.OhMyPosh` | **Optional**, pick one (see [Terminal](#terminal)). |
@@ -63,7 +75,7 @@ If neither Herd nor Laragon is found, it asks:
 1. **Laravel Herd** (recommended): PHP, Composer, Laravel installer, Node via nvm
 2. **Laragon**: PHP, Apache/Nginx, MySQL in one place
 3. **Official PHP**: the php.net build via winget (`PHP.PHP.<major.minor>`, for example `PHP.PHP.8.4`); Composer is installed next
-4. **Skip**
+4. **Skip**, or keep the PHP that is already here (then this is the default)
 
 Choose only one. Herd and Laragon both put their own PHP first in PATH, so having both makes it unclear which `php` runs.
 
@@ -72,7 +84,7 @@ Choose only one. Herd and Laragon both put their own PHP first in PATH, so havin
 `-Only` limits the run to the tools you name. The PHP environment, editors and databases are not offered.
 
 ```powershell
-.\env\jahiz-env.ps1 -Only git,powershell,fonts        # asks for each missing one
+.\env\jahiz-env.ps1 -Only git,powershell,fonts        # asks which of these to install
 .\env\jahiz-env.ps1 -Only git,powershell,fonts -Yes   # no questions
 ```
 
@@ -102,7 +114,7 @@ Sets up PowerShell 7 (installed first if it is missing). You pick one:
 
 1. **Suggestions + autocomplete:** suggestions while typing (from your history and from completion), a menu on Tab,
    up / down search the history for what you typed, git branch in the prompt and Tab for git
-2. **The same + Oh My Posh:** Oh My Posh draws the prompt; offers the Nerd Font its icons need
+2. **The same + Oh My Posh:** Oh My Posh draws the prompt; also installs the Nerd Font its icons need
 3. **Leave it as it is** (default, also with `-Yes`)
 
 Skip the question with `-Terminal`:
@@ -116,7 +128,10 @@ Skip the question with `-Terminal`:
   The rest of the profile is kept, and it is backed up first (the 5 newest backups stay).
 - Run it again to switch between 1 and 2. To undo it, delete the block.
 - Modules from the PowerShell Gallery: `CompletionPredictor` and `posh-git`. PSReadLine comes with PowerShell 7.
-- Windows PowerShell 5.1 is not changed.
+- **Windows Terminal then opens PowerShell 7** instead of the old Windows PowerShell. In its `settings.json` only the
+  *PowerShell* profile (added when Windows Terminal does not list it) and `defaultProfile` are changed, after a backup next to it. If the terminal was set up earlier and Windows Terminal still opens
+  the old one, the script offers to change just that.
+- Windows PowerShell 5.1 is not changed. *Windows PowerShell* in the Start menu is still the old one; open *Terminal* or *PowerShell 7*.
 - The execution policy is never changed. You get a warning if it would stop the profile from loading.
 
 ## Dry run
@@ -129,9 +144,8 @@ CI runs it on real Windows on every push and every Monday (see [Testing](../test
 
 ## Editors
 
-The tool checks for **PhpStorm**, **VS Code** and **Cursor** before downloading anything. All three are listed; the ones
-already on the PC are shown in green as `[installed]` (with their version), and picking one of those just says it is already installed.
-Pick any number (`1,2`), or press Enter for none. `-Yes` installs none (editors are large). You also pick the version.
+The tool checks for **PhpStorm**, **VS Code** and **Cursor** before downloading anything and offers the ones that are not installed.
+Pick any number (`1,2`), or press Enter for none. `-Yes` installs none (editors are large).
 
 | Editor | winget package | Detected at | Cost |
 |---|---|---|---|
@@ -139,20 +153,19 @@ Pick any number (`1,2`), or press Enter for none. `-Yes` installs none (editors 
 | VS Code | `Microsoft.VisualStudioCode` | `%LOCALAPPDATA%\Programs\Microsoft VS Code`, `Program Files\Microsoft VS Code`, `code` | Free |
 | Cursor | `Anysphere.Cursor` | `%LOCALAPPDATA%\Programs\cursor`, `cursor` | Free to install; AI features have free-plan limits |
 
-After installing VS Code or Cursor, run the editor tool to add the extensions and settings.
-Edit the list in `$EditorApps` (`Name`, `Winget`, `Paths`, optional `Cmd`, `Warning`, `Url`).
+`jahiz.ps1` then sets up the VS Code / Cursor it just installed. On its own, run the editor tool afterwards.
+Edit the list in `$EditorApps` (`Name`, `Winget`, `Paths`, optional `Cmd`, `About`, `Url`).
 
 ## Databases
 
 Everything is checked **before** anything is downloaded: a database counts as installed when its Windows service exists,
-and a GUI client when `winget list` finds it. Every item is listed; installed ones are shown in green as `[installed]`
-and are skipped if you pick them.
+and a GUI client when `winget list` finds it. Installed ones are not offered.
 
 You pick any number from a list (`1,3`), or press Enter for none. `-Yes` installs none (databases are heavy).
 
 | Database | winget package | Service | Notes |
 |---|---|---|---|
-| PostgreSQL | `PostgreSQL.PostgreSQL.<major>` (18, 17, 16, 15: the ones winget has are offered) | `postgresql-x64-<major>` | You pick the major version |
+| PostgreSQL | `PostgreSQL.PostgreSQL.<major>` (newest of 18, 17, 16, 15 that winget has) | `postgresql-x64-<major>` | `-ChooseVersions` lets you pick the major version |
 | MySQL Community Server | `Oracle.MySQL` | `MySQL<nn>` | Version from the winget list |
 | MariaDB Server | `MariaDB.Server` | `MariaDB` | Version from the winget list |
 | Redis | `Memurai.MemuraiDeveloper` | `Memurai` | Redis has no official Windows build; Memurai Developer is a free Redis-compatible server for development (check its licence) |
@@ -160,8 +173,8 @@ You pick any number from a list (`1,3`), or press Enter for none. `-Yes` install
 
 - **Installers run interactively** (`winget --interactive`): the product's own setup window opens, so **you** choose the
   admin / root password there. The script never sees or stores it.
-- **Lighter on the machine:** database services normally start with Windows and keep using memory. After installing,
-  the script lists the services set to *Automatic* and offers to switch them to **Manual** (one UAC prompt).
+- **Lighter on the machine:** database services normally start with Windows and keep using memory. If you agree
+  in the questions, the script switches them to **Manual** after installing (one UAC prompt).
   Start one when you need it, from an admin terminal: `net start <service>`; stop it with `net stop <service>`
   (or use `services.msc`).
 
@@ -185,8 +198,8 @@ For a database extension inside the editor instead of (or as well as) a separate
   keeps working in the background, the check after the install reports it as "not detected yet" instead of "installed".
 - **Herd:** its installer asks one question in its own window, even in silent mode and with `-Yes`: whether to add a
   Windows Defender exclusion for Herd's folder. The script waits for your answer. The installer only installs the app; PHP is downloaded the first time Herd is opened. After installing Herd
-  (or when Herd is installed but has no PHP yet), the script opens Herd and **waits** until PHP appears (up to 10 minutes,
-  `$HerdWaitSeconds`), then continues. Press Enter to stop waiting.
+  (or when Herd is installed but has no PHP yet), the script opens Herd and **waits** until the `php` and `composer` commands work (up to 10 minutes,
+  `$HerdWaitSeconds`), then continues. Go through Herd's first-run window (Continue > Grant Access > Continue). Press Enter to stop waiting.
 - **Laragon:** the script opens Laragon and waits for you to choose *Menu > Tools > Path > Add Laragon to Path*, then press Enter.
 
 ## Herd path
@@ -205,7 +218,7 @@ Without Herd, every tool comes from its official publisher through winget
 
 ## Version choice
 
-For each install it asks "Install the latest X?". Answer no to pick from a list (newest first, up to 15):
+The latest version is installed without asking. With `-ChooseVersions` you pick each one from a list (newest first, up to 15):
 
 | Tool | Where the list comes from |
 |---|---|
@@ -218,12 +231,13 @@ For each install it asks "Install the latest X?". Answer no to pick from a list 
 
 | Code | Meaning |
 |---|---|
-| 0 | PHP and Node.js are both available at the end |
-| 1 | PHP or Node.js is still missing |
+| 0 | Everything you chose is installed (also when you answer no to *Start now*) |
+| 1 | Something you chose failed or is missing; see *Still to do* |
 
-With `-Only`: `0` when everything chosen is installed, `1` when something is missing, skipped or failed, or the name is unknown.
+With `-CheckOnly`: `0` when PHP and Node.js are both there, `1` otherwise.
+With `-Only`: `0` when everything chosen is installed, `1` when something is missing or failed, or the name is unknown.
 
-Other tools read this code (the editor tool runs env when PHP or Node.js is missing).
+Other tools read this code.
 
 ## Logs
 
@@ -243,7 +257,7 @@ Other tools read this code (the editor tool runs env when PHP or Node.js is miss
 
 ## Customizing
 
-- Databases: `$Databases` (`Name`, `Winget` or `Lines` + `IdFormat`, `Service` pattern, `Url`, optional `Warning`).
+- Databases: `$Databases` (`Name`, `Winget` or `Lines` + `IdFormat`, `Service` pattern, `Url`, optional `About`).
   Add a new PostgreSQL major to its `Lines` when it ships.
 - GUI clients: `$DbClients` (`Name`, `Winget`, `Url`).
 
@@ -263,7 +277,8 @@ All the data is at the top of `jahiz-env.ps1`.
 | `Npm` | Global npm package (used instead of winget) |
 | `Needs` | `Key` of a tool that must be present first |
 | `Url` | Manual download page, shown when it cannot be installed |
-| `Note` | Message shown after installing |
+| `About` | Short text next to the name in the question |
+| `Todo` | What the user still has to do after installing, shown at the very end |
 
 **`$OfficialPhpLines`**: PHP lines offered for the official build, newest first (for example `'8.5', '8.4', '8.3', '8.2'`).
 Add a new line here when PHP releases one and winget has `PHP.PHP.<line>`.

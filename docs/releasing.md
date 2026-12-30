@@ -41,10 +41,16 @@ if there is no GitHub Release for that version yet, it:
 
 1. Fails if the tool scripts disagree on the version or the CHANGELOG has no section for it
 2. Runs PSScriptAnalyzer (errors only)
-3. Builds `jahiz-<tool>-v0.2.0.zip` for each tool folder (script + its docs + README + CHANGELOG + LICENSE)
-4. Adds `jahiz.ps1` / `jahiz.bat` and writes `SHA256SUMS.txt` for every asset
-5. Creates the tag `v0.2.0` at that commit and publishes the GitHub Release with the zips,
-   unversioned copies of each script, `SHA256SUMS.txt`, and the CHANGELOG section as notes
+3. Collects the files and writes `SHA256SUMS.txt`
+4. Creates the tag `v0.2.0` at that commit and publishes the GitHub Release: a download link, then the CHANGELOG section
+
+What a release contains (each file has a label on the release page that says who it is for):
+
+| File | For |
+|---|---|
+| `jahiz.bat` | **People.** The only file a Windows user downloads |
+| `jahiz.ps1`, `jahiz-env.ps1`, `jahiz-editor.ps1` | Fetched by `jahiz.bat`, also by copies people downloaded long ago: never rename or drop them |
+| `SHA256SUMS.txt` | Fetched by the scripts to check the files above |
 
 Pushes that do not change the version are skipped, so normal commits never create releases.
 You can also run the workflow by hand from the Actions tab, or push a tag `vX.Y.Z` yourself; the tag must match `$ScriptVersion`.
@@ -55,8 +61,8 @@ fix the problem, then push again or re-run the workflow.
 ## How people download it
 
 - Latest release page: `https://github.com/Eslam-Nazer/jahiz/releases/latest`
-- A fixed link to the newest script (never changes between versions):
-  `https://github.com/Eslam-Nazer/jahiz/releases/latest/download/jahiz-editor.ps1`
-- A specific version: `https://github.com/Eslam-Nazer/jahiz/releases/download/v0.1.0/jahiz-editor-v0.1.0.zip`
+- A fixed link to the newest launcher (never changes between versions):
+  `https://github.com/Eslam-Nazer/jahiz/releases/latest/download/jahiz.bat`
+- A specific version: `https://github.com/Eslam-Nazer/jahiz/releases/download/v0.5.2/jahiz.ps1`
 
 These links only work once the repo is public, or for people who have access to it.

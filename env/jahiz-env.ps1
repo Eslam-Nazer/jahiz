@@ -1,7 +1,7 @@
 <#
   jahiz-env.ps1  (jahiz / env)
   Checks the development tools a Laravel + NestJS machine needs and installs
-  the missing ones with winget, asking before each install.
+  the missing ones you pick with winget.
 
   Checked, in this order:
     PHP environment  Laravel Herd, Laragon, or official PHP from php.net (pick ONE)
@@ -25,7 +25,8 @@
                      services can be switched to Manual start so they do not use RAM at boot
     DB GUI clients   optional, pick any: DBeaver, HeidiSQL, pgAdmin, MySQL Workbench, Compass, Redis Insight
 
-  For every install it asks: latest version, or pick one from the list of available versions.
+  All questions come first; then it installs everything without asking again. The latest version is
+  installed unless you use -ChooseVersions.
 
   Run:  powershell -NoProfile -ExecutionPolicy Bypass -File .\jahiz-env.ps1
   Options:
@@ -37,10 +38,11 @@
                  (composer, git, node, nest, docker, powershell, fonts, terminal). With -Yes it installs them without asking.
     -Terminal    answer the terminal question: suggestions | ohmyposh | none (none = leave it as it is)
     -Yes         accept every default (installs everything missing except optional tools: Docker, PowerShell 7, fonts, terminal, editors, databases, GUI clients; Herd for PHP)
+    -ChooseVersions  ask for the version of each install (while installing), and offer more PHP versions with Herd
     -MaxRetries  retries per network step (default 4)
     -Version     print the version and exit
 
-  Exit code: 0 when PHP and Node.js are available at the end, 1 otherwise.
+  Exit code: 0 when PHP and Node.js are available at the end and nothing you chose failed, 1 otherwise.
              With -Only: 0 when everything chosen is installed, 1 otherwise.
   Other tools (e.g. editor/jahiz-editor.ps1) call this script and read the exit code.
 #>
@@ -52,11 +54,14 @@ param(
     [switch]$DryRun,
     [string[]]$Only,
     [ValidateSet('', 'suggestions', 'ohmyposh', 'none')][string]$Terminal = '',
+    [switch]$ChooseVersions,
+    [switch]$PlanOnly,      # used by jahiz.ps1: ask everything, install nothing, return the answers
+    [hashtable]$Plan,       # used by jahiz.ps1: install from those answers without asking
     [switch]$Version
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.5.1'
+$ScriptVersion = '0.5.2'
 if ($Version) { Write-Output "jahiz-env $ScriptVersion"; return }
 
 $ErrorActionPreference = 'Continue'
@@ -77,6 +82,7 @@ function Step($m) { Log "`n==> $m" 'Cyan' }
 function Ok($m)   { Log "  [OK]   $m" 'Green' }
 function Info($m) { Log "  [..]   $m" 'Gray' }
 function Warn($m) { Log "  [WARN] $m" 'Yellow' }
+function Attention($m) { Log "  [YOU]  $m" 'Magenta' }   # something only the user can do
 function Err($m)  { Log "  [FAIL] $m" 'Red' }
 
 Log "jahiz / env  v$ScriptVersion" 'Cyan'
@@ -111,34 +117,27 @@ function Ask-Choice([string]$Question, [string[]]$Options, [int]$Default = 1) {
     }
 }
 
-function Ask-MultiChoice([string]$Question, [string[]]$Options, [bool[]]$Installed = @()) {
-    # Returns the 0-based indexes picked; Enter (or -Yes) picks nothing.
-    # Items flagged in $Installed are listed in green as [installed]; picking one just reports it.
-    if ($Yes) { return @() }
+function Ask-MultiChoice([string]$Question, [string[]]$Options, [int[]]$Default = @()) {
+    # Returns the 0-based indexes picked. Enter (or -Yes) picks $Default.
+    if ($Yes) { return $Default }
     Write-Host ''
     Write-Host $Question -ForegroundColor Cyan
-    for ($i = 0; $i -lt $Options.Count; $i++) {
-        if ($i -lt $Installed.Count -and $Installed[$i]) { Write-Host ("  {0}) {1}   [installed]" -f ($i + 1), $Options[$i]) -ForegroundColor Green }
-        else { Write-Host ("  {0}) {1}" -f ($i + 1), $Options[$i]) }
-    }
+    for ($i = 0; $i -lt $Options.Count; $i++) { Write-Host ("  {0}) {1}" -f ($i + 1), $Options[$i]) }
+    $hint = if ($Default.Count) { "Enter for $(@($Default | ForEach-Object { $_ + 1 }) -join ','), 0 for none" } else { 'Enter for none' }
     while ($true) {
-        $a = Read-Host 'Numbers separated by commas (e.g. 1,3), Enter for none'
-        if ($null -eq $a) { return @() }
+        $a = Read-Host "Numbers separated by commas (e.g. 1,3), $hint"
+        if ($null -eq $a) { return $Default }   # no console input (piped / closed)
         $a = $a.Trim()
-        if (-not $a) { return @() }
+        if (-not $a) { return $Default }
+        if ($a -eq '0') { return @() }
         $res = @(); $valid = $true
         foreach ($n in ($a -split '[,\s]+' | Where-Object { $_ })) {
             $k = 0
             if ([int]::TryParse($n, [ref]$k) -and $k -ge 1 -and $k -le $Options.Count) { if ($res -notcontains ($k - 1)) { $res += ($k - 1) } }
             else { $valid = $false }
         }
-        if (-not $valid) { Write-Host '  Please use numbers from the list.' -ForegroundColor Yellow; continue }
-        $out = @()
-        foreach ($k in $res) {
-            if ($k -lt $Installed.Count -and $Installed[$k]) { Write-Host "  $(($Options[$k] -split '\s{2,}')[0]) is already installed, skipped." -ForegroundColor Green }
-            else { $out += $k }
-        }
-        return $out
+        if ($valid) { return $res }
+        Write-Host '  Please use numbers from the list.' -ForegroundColor Yellow
     }
 }
 
@@ -188,10 +187,22 @@ function Invoke-WithRetry([scriptblock]$Action, [string]$What, [string]$HostName
 # Detection
 # ---------------------------------------------------------------------------
 function Update-SessionPath {
-    # Pick up PATH changes made by installers without opening a new terminal.
+    # Pick up PATH changes made by installers without opening a new terminal. Herd's own folder is added even
+    # when it is not in the saved PATH yet.
     $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $user    = [Environment]::GetEnvironmentVariable('Path', 'User')
     $env:Path = (@($machine, $user) | Where-Object { $_ }) -join ';'
+    foreach ($n in 'NVM_HOME', 'NVM_SYMLINK') {   # set by Herd's nvm; PATH refers to them
+        $v = [Environment]::GetEnvironmentVariable($n, 'User'); if (-not $v) { $v = [Environment]::GetEnvironmentVariable($n, 'Machine') }
+        if ($v) { [Environment]::SetEnvironmentVariable($n, $v); $env:Path = $env:Path.Replace("%$n%", $v) }
+    }
+    $herd = Join-Path $env:USERPROFILE '.config\herd\bin'
+    if ((Test-Path $herd) -and ($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $herd) { $env:Path = "$herd;$env:Path" }
+}
+
+function Open-App([string]$Path) {
+    # Through Explorer: an app started from here directly would print its own log into this window
+    Start-Process -FilePath explorer.exe -ArgumentList "`"$Path`""
 }
 
 function Get-CmdVersion([string]$Cmd, [string[]]$CmdArgs = @('--version')) {
@@ -242,9 +253,9 @@ function Find-Pwsh {
 #            (downloaded to TEMP, Authenticode signature must be valid before it runs;
 #            Signer: the signature must also belong to this organization)
 #   Url      manual download page, shown when it cannot be installed
-#   Note     shown after installing
-#   Optional heavy or not always needed: the install question defaults to No
-#   Warning  shown before asking (size, licence, requirements)
+#   Todo     what the user still has to do after installing; listed at the end
+#   Optional heavy or not always needed: not picked by default
+#   About    shown next to the name in the question (size, licence, requirements)
 # ---------------------------------------------------------------------------
 $PhpEnvs = @(
     @{ Key = 'herd';    Name = 'Laravel Herd'; Detect = { Find-Herd };    Url = 'https://herd.laravel.com/windows'
@@ -263,11 +274,11 @@ $Tools = @(
     @{ Key = 'nest';     Name = 'NestJS CLI';         Detect = { Get-CmdVersion nest };     Npm = '@nestjs/cli'; Needs = 'node' }
     @{ Key = 'docker';   Name = 'Docker Desktop';     Detect = { Get-CmdVersion docker };   Winget = @('Docker.DockerDesktop'); Url = 'https://www.docker.com/products/docker-desktop/'
        Optional = $true
-       Warning = 'Heavy: ~1 GB download, needs WSL 2 and uses RAM while running. Free for personal use and small companies; larger companies need a paid Docker subscription.'
-       Note = 'Docker Desktop needs WSL 2 / virtualization. Restart Windows, then open Docker Desktop once.' }
+       About = '~1 GB, needs WSL 2, uses RAM while running; paid for larger companies'
+       Todo = 'restart Windows, then open Docker Desktop once (it needs WSL 2 / virtualization)' }
     @{ Key = 'powershell'; Name = 'PowerShell 7';     Detect = { $p = Find-Pwsh; if ($p) { Get-CmdVersion $p } }; Winget = @('Microsoft.PowerShell'); Url = 'https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows'
        Optional = $true
-       Note = "PowerShell 7 is installed next to the built-in Windows PowerShell. Start it with 'pwsh'." }
+       About = "installs next to the built-in Windows PowerShell; run it with 'pwsh'" }
 )
 
 # -Only git,powershell,fonts ("powershell -File" passes the list as one string, so split it here)
@@ -319,9 +330,10 @@ function Install-WingetPackage([string]$Id, [string]$PkgVersion, [switch]$Intera
 }
 
 # ---------------------------------------------------------------------------
-# Version choice: "latest?" -> yes, or pick from the list
+# Version choice (-ChooseVersions): "latest?" -> yes, or pick from the list. Without it: the latest.
 # ---------------------------------------------------------------------------
 function Select-Version([string]$Name, [string[]]$Versions) {
+    if (-not $ChooseVersions) { return $(if ($Versions) { $Versions[0] } else { $null }) }
     if (-not $Versions -or $Versions.Count -eq 0) { return $null }   # unknown list -> install the default
     if (Ask-YesNo "Install the latest $Name ($($Versions[0]))?" $true) { return $Versions[0] }
     $list = @($Versions | Select-Object -First 15)
@@ -390,7 +402,7 @@ function Install-Direct($tool) {
         return $false
     }
     Info "Signature OK ($($sig.SignerCertificate.Subject)). Running the installer..."
-    if ($tool.Direct.Ask) { Warn $tool.Direct.Ask }
+    if ($tool.Direct.Ask) { Attention $tool.Direct.Ask }
     $p = Start-Process -FilePath $file -ArgumentList $tool.Direct.Args -PassThru
     # Not -Wait: that also waits for an app the installer opens at the end. Reading Handle keeps ExitCode available.
     $null = $p.Handle
@@ -407,7 +419,7 @@ function Install-Direct($tool) {
 function Install-Tool($tool) {
     if ($tool.Direct -and -not $tool.Winget) { return (Install-Direct $tool) }
     if ($tool.Npm) {
-        $v = Select-Version $tool.Name (Get-NpmVersions $tool.Npm)
+        $v = if ($ChooseVersions) { Select-Version $tool.Name (Get-NpmVersions $tool.Npm) }
         $spec = if ($v) { "$($tool.Npm)@$v" } else { $tool.Npm }
         Invoke-WithRetry {
             & npm install -g $spec 2>&1 | Out-Host
@@ -418,7 +430,7 @@ function Install-Tool($tool) {
     if (-not $HasWinget) { Warn "winget is not available. Install $($tool.Name) from $($tool.Url)"; return $false }
     $id = Resolve-WingetId $tool.Winget
     if (-not $id) { Err "No winget package for $($tool.Name). Download it from $($tool.Url)"; return $false }
-    $v = Select-Version $tool.Name (Get-WingetVersions $id)
+    $v = if ($ChooseVersions) { Select-Version $tool.Name (Get-WingetVersions $id) }
     Info ("Installing {0} ({1}{2})..." -f $tool.Name, $id, $(if ($v) { " $v" } else { '' }))
     Install-WingetPackage $id $v
     return $true
@@ -432,7 +444,9 @@ $OfficialPhpLines = @('8.5', '8.4', '8.3', '8.2')   # newest first; add new line
 function Install-OfficialPhp {
     if (-not $HasWinget) { Warn 'winget is not available. Download PHP from https://windows.php.net/download/'; return $false }
     $lines = @()
-    foreach ($l in $OfficialPhpLines) { if (Resolve-WingetId @("PHP.PHP.$l")) { $lines += $l } }
+    foreach ($l in $OfficialPhpLines) {
+        if (Resolve-WingetId @("PHP.PHP.$l")) { $lines += $l; if (-not $ChooseVersions) { break } }
+    }
     if (-not $lines.Count) { Err 'No official PHP package found on winget. Download it from https://windows.php.net/download/'; return $false }
     $l = Select-Version 'PHP' $lines
     if (-not $l) { $l = $lines[0] }
@@ -484,8 +498,8 @@ function Wait-HerdReady {
     $script:HerdWaited = $true
     $h = Find-Herd
     if ($h -and $h.Path -like '*.exe') {
-        Info 'Opening Herd: finish its first-run setup there (it downloads PHP and adds it to PATH).'
-        try { Start-Process -FilePath $h.Path } catch { Warn "Could not open Herd: $($_.Exception.Message)" }
+        Attention 'Opening Herd: finish its first-run setup there (it downloads PHP and adds it to PATH).'
+        try { Open-App $h.Path } catch { Warn "Could not open Herd: $($_.Exception.Message)" }
     } else {
         Info 'Open Herd and finish its first-run setup (it downloads PHP and adds it to PATH).'
     }
@@ -494,9 +508,20 @@ function Wait-HerdReady {
     while ($sw.Elapsed.TotalSeconds -lt $HerdWaitSeconds) {
         $php = Get-HerdPhpInstalled
         if ($php.Count) {
-            Update-SessionPath
-            $bin = Join-Path $env:USERPROFILE '.config\herd\bin'
-            if (-not (Get-Command php -ErrorAction SilentlyContinue) -and (Test-Path $bin)) { $env:Path = "$bin;$env:Path" }
+            # PHP is unpacked, but Herd adds the 'php' and 'composer' commands a little later (its Node.js step comes
+            # in between and asks for admin rights)
+            $readyAt = 0
+            Info 'PHP is downloaded; waiting for Herd to finish its setup...'
+            while ($sw.Elapsed.TotalSeconds -lt $HerdWaitSeconds) {
+                Update-SessionPath
+                if ((Get-Command php -ErrorAction SilentlyContinue) -and (Get-Command composer -ErrorAction SilentlyContinue)) {
+                    # Herd downloads Node.js next; give it a moment so that Node.js is not installed twice
+                    if (-not $readyAt) { $readyAt = $sw.Elapsed.TotalSeconds }
+                    if ((Get-Command node -ErrorAction SilentlyContinue) -or $sw.Elapsed.TotalSeconds - $readyAt -gt 90) { break }
+                }
+                if (Test-EnterPressed) { break }
+                Start-Sleep -Seconds 2
+            }
             Ok ("Herd is ready (PHP {0})" -f ($php -join ', '))
             return $true
         }
@@ -509,8 +534,8 @@ function Wait-HerdReady {
 
 function Wait-LaragonReady([string]$LaragonExe) {
     # Laragon ships PHP, but only adds it to PATH when you ask it to.
-    if ($LaragonExe -and (Test-Path $LaragonExe)) { try { Start-Process -FilePath $LaragonExe } catch {} }
-    Info 'In Laragon: Menu > Tools > Path > Add Laragon to Path.'
+    if ($LaragonExe -and (Test-Path $LaragonExe)) { try { Open-App $LaragonExe } catch {} }
+    Attention 'In Laragon: Menu > Tools > Path > Add Laragon to Path.'
     if (-not $Yes) { $null = Read-Host 'Press Enter when done' }
     Update-SessionPath
 }
@@ -518,32 +543,32 @@ function Wait-LaragonReady([string]$LaragonExe) {
 function Set-HerdPhpVersions {
     Step 'PHP versions (via Herd)'
     if (-not $CheckOnly -and -not (Get-HerdPhpInstalled).Count) { $null = Wait-HerdReady; Update-SessionPath }
-    if (-not (Test-HerdCli)) { Warn "The 'herd' command is not on PATH yet. Open Herd once, then re-run to manage PHP versions."; return }
-    $installed = Get-HerdPhpInstalled
-    if ($installed) { Ok ("Installed PHP versions: {0}" -f ($installed -join ', ')) } else { Warn 'No PHP version installed in Herd yet.' }
-    if ($CheckOnly) { return }
+    $installed = @(Get-HerdPhpInstalled)
+    if ($installed.Count) { Ok ("Installed PHP versions: {0}" -f ($installed -join ', ')) } else { Info 'No PHP version installed in Herd yet.' }
+    if ($CheckOnly -or -not (Test-HerdCli)) { return }
+    if ($installed.Count -and -not $ChooseVersions) { Info 'More versions: Herd app > PHP, or run this script with -ChooseVersions.'; return }
 
     $available = Get-HerdPhpAvailable
     while ($true) {
         $missing = @($available | Where-Object { $_ -notin $installed })
         if (-not $missing.Count) { break }
         $default = -not $installed.Count     # nothing installed -> default to yes
-        if (-not (Ask-YesNo ("Install {0}PHP version with Herd? (available: {1})" -f $(if ($installed.Count) { 'another ' } else { 'a ' }), ($missing -join ', ')) $default)) { break }
-        $i = Ask-Choice 'Which PHP version? (newest first)' $missing 1
+        if ($ChooseVersions -and -not (Ask-YesNo ("Install {0}PHP version with Herd? (available: {1})" -f $(if ($installed.Count) { 'another ' } else { 'a ' }), ($missing -join ', ')) $default)) { break }
+        $i = if ($ChooseVersions) { Ask-Choice 'Which PHP version? (newest first)' $missing 1 } else { 1 }
         $v = $missing[$i - 1]
         try {
             Invoke-Herd @('php:install', $v) "herd php:install $v"
             Ok "PHP $v installed"
             Add-Result "PHP $v (Herd)" 'installed' ''
         } catch { Err "PHP ${v}: $($_.Exception.Message)"; Add-Result "PHP $v (Herd)" 'FAILED' 'install it from the Herd app > PHP' }
-        $installed = Get-HerdPhpInstalled
-        if ($Yes) { break }
+        $installed = @(Get-HerdPhpInstalled)
+        if ($Yes -or -not $ChooseVersions) { break }
     }
     if (-not $available.Count -and -not $installed.Count) {
         Warn "Could not read 'herd php:list'. Install a PHP version from the Herd app > PHP tab."
     }
 
-    if ($installed.Count -gt 1) {
+    if ($ChooseVersions -and $installed.Count -gt 1) {
         $current = Get-CmdVersion php
         $now = if ($current) { $current.Version } else { 'none' }
         if (Ask-YesNo "Change the global PHP version (now $now)?" $false) {
@@ -556,7 +581,7 @@ function Set-HerdPhpVersions {
 }
 
 function Install-NodeWithHerd {
-    $v = Select-Version 'Node.js (LTS)' (Get-NodeLtsVersions)
+    $v = if ($ChooseVersions) { Select-Version 'Node.js (LTS)' (Get-NodeLtsVersions) }
     $target = if ($v) { $v } else { 'lts' }
     try {
         Invoke-Herd @('node:install', $target) "herd node:install $target"
@@ -575,14 +600,14 @@ function Install-NodeWithHerd {
 # Editors. Detected by their usual install folders first, then winget list. Edit here to add one.
 # ---------------------------------------------------------------------------
 $EditorApps = @(
-    @{ Name = 'PhpStorm'; Winget = @('JetBrains.PhpStorm'); Url = 'https://www.jetbrains.com/phpstorm/download/'
+    @{ Key = 'phpstorm'; Name = 'PhpStorm'; Winget = @('JetBrains.PhpStorm'); Url = 'https://www.jetbrains.com/phpstorm/download/'
        Paths = @("$env:ProgramFiles\JetBrains\PhpStorm*\bin\phpstorm64.exe", "$env:LOCALAPPDATA\Programs\PhpStorm*\bin\phpstorm64.exe", "$env:LOCALAPPDATA\JetBrains\Toolbox\apps\PhpStorm\*\*\bin\phpstorm64.exe", "$env:LOCALAPPDATA\Programs\PhpStorm\bin\phpstorm64.exe")
-       Warning = 'PhpStorm is paid: 30-day free trial, free for students and open-source projects.' }
-    @{ Name = 'VS Code';  Winget = @('Microsoft.VisualStudioCode'); Url = 'https://code.visualstudio.com/'; Cmd = 'code'
+       About = 'paid: 30-day free trial, free for students and open-source projects' }
+    @{ Key = 'code'; Name = 'VS Code';  Winget = @('Microsoft.VisualStudioCode'); Url = 'https://code.visualstudio.com/'; Cmd = 'code'
        Paths = @("$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "$env:ProgramFiles\Microsoft VS Code\Code.exe") }
-    @{ Name = 'Cursor';   Winget = @('Anysphere.Cursor'); Url = 'https://cursor.com/download'; Cmd = 'cursor'
+    @{ Key = 'cursor'; Name = 'Cursor';   Winget = @('Anysphere.Cursor'); Url = 'https://cursor.com/download'; Cmd = 'cursor'
        Paths = @("$env:LOCALAPPDATA\Programs\cursor\Cursor.exe", "$env:ProgramFiles\Cursor\Cursor.exe")
-       Warning = 'Cursor is free to install; its AI features have usage limits on the free plan.' }
+       About = 'free; AI features have usage limits on the free plan' }
 )
 
 function Find-EditorApp($app) {
@@ -598,31 +623,16 @@ function Find-EditorApp($app) {
     return $null
 }
 
-function Invoke-EditorStep {
-    Step 'Editors (optional)'
-    $have = @(); $labels = @()
-    foreach ($app in $EditorApps) {
-        $r = Find-EditorApp $app
-        $have += [bool]$r
-        $labels += $(if ($r -and $r.Version -and $r.Version -ne '?') { "$($app.Name)  ($($r.Version))" } else { $app.Name })
-        if ($r) { Add-Result $app.Name 'present' $r.Version }
-    }
-    if ($CheckOnly -or -not ($have -contains $false)) {
-        for ($i = 0; $i -lt $EditorApps.Count; $i++) {
-            if ($have[$i]) { Ok "$($labels[$i])  installed" } else { Warn "$($EditorApps[$i].Name) not found."; Add-Result $EditorApps[$i].Name 'MISSING' $EditorApps[$i].Url }
-        }
-        return
-    }
-    for ($i = 0; $i -lt $EditorApps.Count; $i++) { if (-not $have[$i] -and $EditorApps[$i].Warning) { Info "$($EditorApps[$i].Name): $($EditorApps[$i].Warning)" } }
-    $picked = @(Ask-MultiChoice 'Install editors? (pick any or none)' $labels $have)
-    foreach ($i in $picked) {
-        $app = $EditorApps[$i]
+function Invoke-EditorInstall([string[]]$Keys) {
+    if (-not $Keys.Count) { return }
+    Step 'Editors'
+    foreach ($app in $EditorApps | Where-Object { $_.Key -in $Keys }) {
         try {
             if (Install-Tool $app) {
                 Update-SessionPath
                 $r = Find-EditorApp $app
                 if ($r) { Ok "$($app.Name) installed"; Add-Result $app.Name 'installed' $r.Version }
-                else { Warn "$($app.Name) installed but not found yet (open a new terminal)."; Add-Result $app.Name 'installed (new terminal)' '' }
+                else { Info "$($app.Name) installed (open a new terminal to use it)."; Add-Result $app.Name 'installed (new terminal)' '' }
             } else { Add-Result $app.Name 'FAILED' $app.Url }
         } catch { Err "$($app.Name): $($_.Exception.Message)"; Add-Result $app.Name 'FAILED' $app.Url }
     }
@@ -730,34 +740,17 @@ function Add-Font($font) {
     return $false
 }
 
-function Invoke-FontStep {
-    Step 'Fonts (optional)'
-    $have = @(); $labels = @()
-    foreach ($f in $Fonts) {
-        $file = Find-Font $f
-        $have += [bool]$file; $labels += "$($f.Name)  ($($f.About))"
-        if ($file) { Ok "$($f.Name)  ($file)"; Add-Result $f.Name 'present' '' }
-    }
-    if (-not ($have -contains $false)) { return }
-    if ($CheckOnly) {
-        for ($i = 0; $i -lt $Fonts.Count; $i++) {
-            if ($have[$i]) { continue }
-            Info "$($Fonts[$i].Name) not found."
-            Add-Result $Fonts[$i].Name $(if ($Fonts[$i].Default) { 'MISSING' } else { 'not installed' }) $Fonts[$i].Url
-        }
-        return
-    }
-    if ($Yes) {
-        # Fonts are optional: -Yes alone installs none, -Only fonts -Yes installs the default ones
-        $picked = @(if ($OnlyKeys.Count) { 0..($Fonts.Count - 1) | Where-Object { $Fonts[$_].Default -and -not $have[$_] } })
-    } else { $picked = @(Ask-MultiChoice 'Install fonts? (pick any or none)' $labels $have) }
-    foreach ($i in $picked) { $null = Add-Font $Fonts[$i] }
+function Invoke-FontInstall([string[]]$Keys) {
+    if (-not $Keys.Count) { return }
+    Step 'Fonts'
+    foreach ($f in $Fonts | Where-Object { $_.Key -in $Keys }) { $null = Add-Font $f }
 }
 
 
 # ---------------------------------------------------------------------------
 # Terminal: suggestions + autocomplete for PowerShell 7, with or without the Oh My Posh prompt.
 # Everything goes in one marked block in the PowerShell 7 profile; the rest of the profile is kept.
+# PowerShell 7 also becomes what Windows Terminal opens.
 # ---------------------------------------------------------------------------
 $OhMyPosh = @{ Name = 'Oh My Posh'; Winget = @('JanDeDobbeleer.OhMyPosh'); Url = 'https://ohmyposh.dev/docs/installation/windows' }
 # From the PowerShell Gallery. PSReadLine itself comes with PowerShell 7.
@@ -870,50 +863,149 @@ if (-not (Get-Module -ListAvailable $m)) { throw 'not found after installing' }
     # Policies that would stop the profile from loading (this process runs with Bypass, so skip that scope)
     $policy = @(Invoke-Pwsh "foreach (`$s in 'MachinePolicy','UserPolicy','CurrentUser','LocalMachine') { `$p = Get-ExecutionPolicy -Scope `$s; if (`$p -ne 'Undefined') { `"`$p`"; break } }")[-1]
     Set-TerminalProfile (Get-PwshProfile) $Mode
-    if ($policy -in 'Restricted', 'AllSigned') { Warn "The execution policy of PowerShell 7 is $policy, so the profile will not load. To allow it, run in pwsh: Set-ExecutionPolicy RemoteSigned -Scope CurrentUser" }
+    if ($policy -in 'Restricted', 'AllSigned') {
+        Warn "The execution policy of PowerShell 7 is $policy, so the profile will not load."
+        Add-Todo 'Terminal: allow the profile to load; run in pwsh: Set-ExecutionPolicy RemoteSigned -Scope CurrentUser'
+    }
     if ($Mode -eq 'ohmyposh') {
         $nerd = $Fonts | Where-Object { $_.Key -eq 'jetbrains-nerd' }
-        if (-not (Find-Font $nerd) -and (Ask-YesNo "Oh My Posh needs a font with icons. Install $($nerd.Name) (128 MB download)?" $true)) { $null = Add-Font $nerd }
-        Warn "Set the terminal font to '$($nerd.Family)', or the icons show as boxes. Windows Terminal: Settings > Defaults > Appearance > Font face. VS Code / Cursor: terminal.integrated.fontFamily."
+        if (-not (Find-Font $nerd)) { $null = Add-Font $nerd }   # the icons of the prompt need it
+        Add-Todo "Terminal: set the font to '$($nerd.Family)', or the icons show as boxes. Windows Terminal: Settings > Defaults > Appearance > Font face. VS Code / Cursor: terminal.integrated.fontFamily"
     }
     return $true
 }
 
+# --- Windows Terminal opens the old Windows PowerShell until its default profile is changed ---
+# The id Windows Terminal gives the newest PowerShell 7 it finds. It does not always list it, so jahiz writes the
+# profile itself; with the same id there is still only one when Windows Terminal finds PowerShell 7 later.
+$PwshProfileId = '{574e775e-4f2a-5b96-ac1e-a2962a402336}'
+
+function Get-WindowsTerminalSettings {
+    # settings.json of each Windows Terminal on this PC (Store, preview, unpackaged); the file itself may not exist yet
+    foreach ($n in 'Microsoft.WindowsTerminal_8wekyb3d8bbwe', 'Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe') {
+        $d = Join-Path $env:LOCALAPPDATA "Packages\$n"
+        if (Test-Path -LiteralPath $d) { Join-Path $d 'LocalState\settings.json' }
+    }
+    $d = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal'
+    if (Test-Path -LiteralPath (Join-Path $d 'settings.json')) { Join-Path $d 'settings.json' }
+}
+
+function ConvertFrom-JsonWithComments([string]$Text) {
+    # Windows PowerShell 5.1 reads neither comments nor trailing commas
+    $keepStrings = [Text.RegularExpressions.MatchEvaluator]{ param($m) if ($m.Value[0] -eq '"') { $m.Value } elseif ($m.Value[0] -eq ',') { '' } else { ' ' } }
+    $Text = [regex]::Replace($Text, '(?s)"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', $keepStrings)
+    $Text = [regex]::Replace($Text, '(?s)"(?:\\.|[^"\\])*"|,(?=\s*[\]}])', $keepStrings)
+    return ConvertFrom-Json $Text -ErrorAction Stop
+}
+
+function Get-TerminalProfiles($Settings) {
+    # "profiles" is { "list": [...] }, or the list itself in old files
+    if ($Settings.profiles -is [array]) { $Settings.profiles } else { $Settings.profiles.list }
+}
+
+function Test-PwshIsDefault([string]$Path) {
+    try { $j = ConvertFrom-JsonWithComments (Read-TextFile $Path) } catch { return $false }
+    if (-not $j.defaultProfile) { return $false }
+    $prof = Get-TerminalProfiles $j | Where-Object { $_ -and $j.defaultProfile -in $_.guid, $_.name } | Select-Object -First 1
+    return [bool]($prof -and -not $prof.hidden -and
+        ($prof.guid -eq $PwshProfileId -or $prof.source -eq 'Windows.Terminal.PowershellCore' -or $prof.commandline -match 'pwsh'))
+}
+
+function Edit-TerminalSettings([string]$Text) {
+    # Returns the settings with PowerShell 7 as a profile and as the default. Works on the text, so comments and
+    # everything else stay as they are.
+    if (-not $Text.Trim()) { $Text = "{`r`n    ""`$schema"": ""https://aka.ms/terminal-profiles-schema""`r`n}`r`n" }
+    $before = ConvertFrom-JsonWithComments $Text
+    $exe = Find-Pwsh
+    if ($exe -match '\\WindowsApps\\') { $exe = '%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe' }   # Store / msix: this path survives updates
+    $command = '"commandline": ' + (ConvertTo-Json "`"$exe`"" -Compress)
+    $insert = {   # after the "{" or "[" that ends at $At
+        param([string]$T, [int]$At, [string]$What, [string]$Indent)
+        $comma = if ((($T.Substring($At) -replace '(?s)\A(?:\s|//[^\n]*(?:\n|\z)|/\*.*?\*/)*', '') + ' ')[0] -in [char[]]'}]') { "`r`n" } else { ',' }
+        $T.Insert($At, "`r`n$Indent$What$comma")
+    }
+    $id = [regex]::Escape($PwshProfileId)
+
+    # 1. The profile
+    $inObject = '(?:[^{}"]|"(?:\\.|[^"\\])*")*'   # anything on the same level; the braces of an id are inside its string
+    $entry = [regex]::Match($Text, "(?i)\{$inObject""guid""\s*:\s*""$id""$inObject\}")
+    if ($entry.Success) {
+        $e = $entry.Value -replace '"hidden"\s*:\s*true', '"hidden": false'
+        if ($e -notmatch '"commandline"\s*:') { $e = $e -replace '"source"\s*:\s*"[^"]*"', $command.Replace('$', '$$') }   # a profile with a source is dropped when Windows Terminal cannot find the app
+        if ($e -notmatch '"commandline"\s*:') { $e = & $insert $e 1 $command '                ' }
+        $Text = $Text.Remove($entry.Index, $entry.Length).Insert($entry.Index, $e)
+    } elseif (@(Get-TerminalProfiles $before | Where-Object { $_.guid -eq $PwshProfileId }).Count) { throw 'its PowerShell profile could not be read' }
+    else {
+        $e = "{ ""guid"": ""$PwshProfileId"", ""name"": ""PowerShell"", $command, ""hidden"": false }"
+        $list = [regex]::Match($Text, '(?s)"profiles"\s*:\s*(?:\[|\{.*?"list"\s*:\s*\[)')
+        $profiles = [regex]::Match($Text, '"profiles"\s*:\s*\{')
+        if ($list.Success) { $Text = & $insert $Text ($list.Index + $list.Length) $e '            ' }
+        elseif ($profiles.Success) { $Text = & $insert $Text ($profiles.Index + $profiles.Length) """list"": [ $e ]" '        ' }
+        else { $Text = & $insert $Text ([regex]::Match($Text, '(?s)\A(?:\s|//[^\n]*\n|/\*.*?\*/)*\{').Length) """profiles"": { ""list"": [ $e ] }" '    ' }
+    }
+
+    # 2. The default
+    $value = """defaultProfile"": ""$PwshProfileId"""
+    $pattern = [regex]'(?m)(?<=^[ \t]*|[{,][ \t]*)"defaultProfile"\s*:\s*"[^"]*"'
+    if ($pattern.IsMatch($Text)) { $Text = $pattern.Replace($Text, $value, 1) }
+    else { $Text = & $insert $Text ([regex]::Match($Text, '(?s)\A(?:\s|//[^\n]*\n|/\*.*?\*/)*\{').Length) $value '    ' }
+
+    # 3. Never hand back something Windows Terminal cannot read
+    $after = ConvertFrom-JsonWithComments $Text
+    $mine = @(Get-TerminalProfiles $after | Where-Object { $_.guid -eq $PwshProfileId })
+    if ($after.defaultProfile -ne $PwshProfileId -or $mine.Count -ne 1 -or -not $mine[0].commandline) { throw 'the file is not in the expected format' }
+    $others = { param($x) @(Get-TerminalProfiles $x | Where-Object { $_ -and $_.guid -ne $PwshProfileId }) }
+    if ((ConvertTo-Json @(& $others $before) -Depth 20 -Compress) -ne (ConvertTo-Json @(& $others $after) -Depth 20 -Compress)) { throw 'the other profiles would change' }
+    return $Text
+}
+
+function Set-PwshAsDefault {
+    foreach ($path in @(Get-WindowsTerminalSettings)) {
+        if (Test-PwshIsDefault $path) { Ok 'Windows Terminal already opens PowerShell 7'; continue }
+        try {
+            $old = Read-TextFile $path
+            $new = Edit-TerminalSettings $old
+            New-Item -ItemType Directory -Force -Path (Split-Path $path) -ErrorAction Stop | Out-Null
+            if ($old) {
+                $backup = "$path.bak-{0:yyyyMMdd-HHmmss}" -f (Get-Date)
+                Copy-Item -LiteralPath $path -Destination $backup -Force -ErrorAction Stop
+                Info "Backup of the Windows Terminal settings: $backup"
+                Get-ChildItem (Split-Path $path) -Filter 'settings.json.bak-*' | Sort-Object Name -Descending |
+                    Select-Object -Skip 5 | Remove-Item -Force -ErrorAction SilentlyContinue
+            }
+            [IO.File]::WriteAllText($path, $new, (New-Object Text.UTF8Encoding $false))
+            Ok 'Windows Terminal now opens PowerShell 7'
+        } catch {
+            Warn "The Windows Terminal settings were not changed: $($_.Exception.Message)"
+            Add-Todo 'Terminal: make PowerShell 7 the default in Windows Terminal: Settings > Startup > Default profile > PowerShell'
+        }
+    }
+    $script:Hint = "PowerShell 7 is the one called$(if (@(Get-WindowsTerminalSettings).Count) { " 'Terminal' or" }) 'PowerShell 7' in the Start menu. 'Windows PowerShell' there is still the old one."
+}
+
 function Get-PwshProfile { return @(Invoke-Pwsh '$PROFILE.CurrentUserAllHosts')[-1] }
 
-function Invoke-TerminalStep {
-    Step 'Terminal (optional)'
-    $names = @{ suggestions = 'suggestions + autocomplete'; ohmyposh = 'suggestions + autocomplete + Oh My Posh' }
-    $mode = $null
-    if (Find-Pwsh) { try { $mode = Get-TerminalMode (Get-PwshProfile) } catch { Warn "Could not read the PowerShell 7 profile: $($_.Exception.Message)" } }
-    if ($mode) { Ok "PowerShell 7 is set up with $($names[$mode])" } else { Info 'PowerShell 7 has no terminal setup from jahiz.' }
+$script:Hint = ''   # which terminal to open, said at the very end
+$TerminalNames = @{ suggestions = 'suggestions + autocomplete'; ohmyposh = 'suggestions + autocomplete + Oh My Posh' }
 
-    $pick = $Terminal
-    if ($CheckOnly) { $pick = 'none' }
-    elseif (-not $pick) {
-        # Changes the profile, so the default is to leave it alone (unless the terminal was asked for with -Only)
-        $default = if ($OnlyKeys.Count -and -not $mode) { 1 } else { 3 }
-        $c = Ask-Choice 'Set up the terminal (PowerShell 7)?' @(
-            'Suggestions + autocomplete   (suggestions while typing, Tab menu, git branch in the prompt)',
-            'The same + Oh My Posh        (styled prompt; needs a font with icons)',
-            'Leave it as it is') $default
-        $pick = @('suggestions', 'ohmyposh', 'none')[$c - 1]
-    }
-    if ($pick -eq 'none') {
-        if ($mode) { Add-Result 'Terminal' 'present' $names[$mode] }
-        else { Add-Result 'Terminal' $(if ($CheckOnly) { 'not set up' } else { 'skipped' }) 'left as it is' }
-        return
-    }
+function Find-TerminalMode {
+    if (-not (Find-Pwsh)) { return $null }
+    try { return Get-TerminalMode (Get-PwshProfile) } catch { Warn "Could not read the PowerShell 7 profile: $($_.Exception.Message)"; return $null }
+}
+
+function Invoke-TerminalInstall([string]$Mode) {
+    if (-not $Mode -or $Mode -eq 'none') { return }
+    Step 'Terminal'
     try {
-        if (Install-TerminalSetup $pick) {
-            Ok "Terminal set up with $($names[$pick])"
-            if ($script:TerminalMissing.Count) { Add-Result 'Terminal' 'partly installed' "missing: $($script:TerminalMissing -join ', ')" }
-            else { Add-Result 'Terminal' 'installed' $names[$pick] }
-            Info "Open a new PowerShell 7 window (pwsh) to see it. To make it the default: Windows Terminal > Settings > Startup > Default profile > PowerShell."
+        if (Install-TerminalSetup $Mode) {
+            Ok "Terminal set up with $($TerminalNames[$Mode])"
+            if ($script:TerminalMissing.Count) { Add-Result 'Terminal' 'partly installed' "missing: $($script:TerminalMissing -join ', '); run this again to add it" }
+            else { Add-Result 'Terminal' 'installed' $TerminalNames[$Mode] }
+            Set-PwshAsDefault
             return
         }
     } catch { Err "Terminal: $($_.Exception.Message)" }
-    Add-Result 'Terminal' 'FAILED' 'the profile was not changed'
+    Add-Result 'Terminal' 'FAILED' 'the profile was not changed; run this again'
 }
 
 
@@ -928,7 +1020,7 @@ $Databases = @(
     @{ Name = 'MySQL Community Server';     Winget = @('Oracle.MySQL');          Service = 'MySQL*';    Url = 'https://dev.mysql.com/downloads/mysql/' }
     @{ Name = 'MariaDB Server';             Winget = @('MariaDB.Server');        Service = 'MariaDB*';  Url = 'https://mariadb.org/download/' }
     @{ Name = 'Redis (Memurai Developer)';  Winget = @('Memurai.MemuraiDeveloper'); Service = 'Memurai*'; Url = 'https://www.memurai.com/get-memurai'
-       Warning = 'Redis has no official Windows build. Memurai Developer is a free Redis-compatible server for development (check its licence terms).' }
+       About = 'Redis has no official Windows build; Memurai is compatible, free for development' }
     @{ Name = 'MongoDB Community Server';   Winget = @('MongoDB.Server');        Service = 'MongoDB*';  Url = 'https://www.mongodb.com/try/download/community' }
 )
 $DbClients = @(
@@ -958,7 +1050,9 @@ function Install-Database($db) {
     if (-not $HasWinget) { Warn "winget is not available. Download $($db.Name) from $($db.Url)"; return $false }
     if ($db.Lines) {
         $lines = @()
-        foreach ($l in $db.Lines) { if (Resolve-WingetId @($db.IdFormat -f $l)) { $lines += $l } }
+        foreach ($l in $db.Lines) {
+            if (Resolve-WingetId @($db.IdFormat -f $l)) { $lines += $l; if (-not $ChooseVersions) { break } }
+        }
         if (-not $lines.Count) { Err "No winget package for $($db.Name). Download it from $($db.Url)"; return $false }
         $l = Select-Version $db.Name $lines
         if (-not $l) { $l = $lines[0] }
@@ -966,9 +1060,9 @@ function Install-Database($db) {
     } else {
         $id = Resolve-WingetId $db.Winget
         if (-not $id) { Err "No winget package for $($db.Name). Download it from $($db.Url)"; return $false }
-        $v = Select-Version $db.Name (Get-WingetVersions $id)
+        $v = if ($ChooseVersions) { Select-Version $db.Name (Get-WingetVersions $id) }
     }
-    Info "Opening the $($db.Name) installer ($id). Choose the admin password there; this script never sees it."
+    Attention "Opening the $($db.Name) installer ($id). Choose the admin password there; this script never sees it."
     Install-WingetPackage $id $v -Interactive
     return $true
 }
@@ -985,69 +1079,42 @@ function Set-ServicesManual([string[]]$Names) {
     }
 }
 
-function Invoke-DatabaseStep {
-    Step 'Databases (optional)'
-    # 1) check what is already on this PC, before any download
-    $have = @(); $labels = @()
-    foreach ($db in $Databases) {
-        $svc = Find-DbService $db.Service
-        $have += [bool]$svc
-        $labels += $(if ($svc) { "$($db.Name)  (service $($svc.Name), $($svc.StartType))" } else { $db.Name })
-        if ($svc) { Add-Result $db.Name 'present' "$($svc.Name), $($svc.StartType)" }
-    }
-    if ($CheckOnly) {
-        for ($i = 0; $i -lt $Databases.Count; $i++) { if ($have[$i]) { Ok "$($labels[$i])  installed" } }
-        if (-not ($have -contains $true)) { Info 'No database server found.' }
-    } elseif ($have -contains $false) {
-        $picked = @(Ask-MultiChoice 'Install database servers? (native, official installers; pick any or none)' $labels $have)
-        foreach ($i in $picked) {
-            $db = $Databases[$i]
-            if ($db.Warning) { Warn $db.Warning }
+function Invoke-DatabaseInstall([string[]]$Names, [bool]$Manual) {
+    if ($Names.Count) {
+        Step 'Databases'
+        foreach ($db in $Databases | Where-Object { $_.Name -in $Names }) {
             try {
                 if (Install-Database $db) {
                     $svc = Find-DbService $db.Service
                     if ($svc) { Ok "$($db.Name) installed (service '$($svc.Name)')"; Add-Result $db.Name 'installed' $svc.Name }
-                    else { Warn "$($db.Name) installer finished, but no service was found (cancelled, or it needs a restart)."; Add-Result $db.Name 'not detected' '' }
+                    else { Warn "$($db.Name) installer finished, but no service was found (cancelled, or it needs a restart)."; Add-Result $db.Name 'not detected' 'installer cancelled, or restart Windows' }
                 } else { Add-Result $db.Name 'FAILED' $db.Url }
             } catch { Err "$($db.Name): $($_.Exception.Message)"; Add-Result $db.Name 'FAILED' $db.Url }
         }
-    } else {
-        for ($i = 0; $i -lt $Databases.Count; $i++) { Ok "$($labels[$i])  installed" }
     }
+    if (-not $Manual) { return }
+    # Save RAM/CPU: database services should not start with Windows unless you want them to
+    $auto = @(Get-AutoDbServices)
+    if (-not $auto.Count) { return }
+    try {
+        Set-ServicesManual $auto
+        $still = @($auto | Where-Object { "$((Find-DbService $_).StartType)" -eq 'Automatic' })
+        if ($still.Count) { Warn "Still starting with Windows (admin rights declined?): $($still -join ', ')" }
+        else { Ok "$($auto -join ', '): no longer start with Windows. Start one when needed (admin terminal): net start <service>   Stop: net stop <service>" }
+    } catch { Warn "Could not change the services: $($_.Exception.Message)" }
+}
 
-    # 2) save RAM/CPU: database services should not start with Windows unless you want them to
-    if (-not $CheckOnly) {
-        $auto = @($Databases | ForEach-Object { Find-DbService $_.Service } | Where-Object { $_ -and "$($_.StartType)" -eq 'Automatic' })
-        if ($auto.Count) {
-            $names = @($auto | ForEach-Object { $_.Name })
-            Info ("These database services start with Windows and use memory all the time: {0}" -f ($names -join ', '))
-            if (Ask-YesNo 'Switch them to Manual start (start them only when you work)?' $true) {
-                try {
-                    Set-ServicesManual $names
-                    $still = @($names | Where-Object { "$((Find-DbService $_).StartType)" -eq 'Automatic' })
-                    if ($still.Count) { Warn "Not changed (UAC declined?): $($still -join ', ')" }
-                    else { Ok 'Set to Manual. Start one when needed (admin terminal): net start <service>   Stop: net stop <service>' }
-                } catch { Warn "Could not change the services: $($_.Exception.Message)" }
-            }
-        }
-    }
+function Get-AutoDbServices {
+    return @($Databases | ForEach-Object { Find-DbService $_.Service } | Where-Object { $_ -and "$($_.StartType)" -eq 'Automatic' } | ForEach-Object { $_.Name })
+}
 
-    # 3) GUI clients: same idea, installed ones are shown as [installed]
-    $have = @(); $labels = @()
-    foreach ($c in $DbClients) {
-        $name = ($c.Name -split '\s{2,}')[0]
-        $ok = Test-WingetInstalled $c.Winget
-        $have += [bool]$ok; $labels += $c.Name
-        if ($ok) { Add-Result $name 'present' '' }
-    }
-    if ($CheckOnly -or -not ($have -contains $false)) {
-        for ($i = 0; $i -lt $DbClients.Count; $i++) { if ($have[$i]) { Ok "$(($DbClients[$i].Name -split '\s{2,}')[0])  installed" } }
-        return
-    }
-    $picked = @(Ask-MultiChoice 'Install database GUI clients? (pick any or none)' $labels $have)
-    foreach ($i in $picked) {
-        $c = $DbClients[$i]
-        $name = ($c.Name -split '\s{2,}')[0]
+function Get-ShortName([string]$Label) { return ($Label -split '\s{2,}')[0] }
+
+function Invoke-ClientInstall([string[]]$Names) {
+    if (-not $Names.Count) { return }
+    Step 'Database GUI clients'
+    foreach ($c in $DbClients | Where-Object { (Get-ShortName $_.Name) -in $Names }) {
+        $name = Get-ShortName $c.Name
         try {
             if (Install-Tool @{ Name = $name; Winget = $c.Winget; Url = $c.Url }) { Ok "$name installed"; Add-Result $name 'installed' '' }
             else { Add-Result $name 'FAILED' $c.Url }
@@ -1060,7 +1127,9 @@ function Invoke-DatabaseStep {
 # Main
 # ---------------------------------------------------------------------------
 $summary = @()
+$todo = @()      # what the user still has to do, shown at the very end
 function Add-Result($name, $status, $detail) { $script:summary += [pscustomobject]@{ Tool = $name; Status = $status; Detail = $detail } }
+function Add-Todo([string]$Text) { if ($script:todo -notcontains $Text) { $script:todo += $Text } }
 
 # ---------------------------------------------------------------------------
 # -DryRun: is every package id in the catalogue still available? Installs nothing.
@@ -1178,162 +1247,292 @@ if (-not $HasWinget -and -not $CheckOnly -and $needWinget) {
     $CheckOnly = $true
 }
 
-# --- PHP environment: Herd or Laragon -------------------------------------
-Step 'PHP environment (Herd / Laragon)'
-$found = @{}
-foreach ($e in $PhpEnvs) {
-    $r = & $e.Detect
-    if ($r) { $found[$e.Key] = $r; Ok "$($e.Name) $($r.Version)  ($($r.Path))" }
+# --- 1. What is already here ------------------------------------------------
+function Get-Installed {
+    # Looks at everything once. Nothing here is a problem yet, so there are no warnings about missing tools.
+    Step 'What is already on this PC'
+    $have = @{ PhpEnvs = @{}; Tools = @{}; Fonts = @(); Editors = @{}; Databases = @{}; Clients = @(); Terminal = $null }
+    $missing = @()
+    foreach ($e in $PhpEnvs) {
+        $r = & $e.Detect
+        if ($r) { $have.PhpEnvs[$e.Key] = $r; Ok "$($e.Name) $($r.Version)  ($($r.Path))" }
+    }
+    if ($OnlyKeys.Count) { Info "Only: $($OnlyKeys -join ', ')" }   # Herd / Laragon are detected (Node.js goes through Herd) but not offered
+    elseif (-not $have.PhpEnvs.Count) { $missing += 'Laravel Herd / Laragon' }
+    foreach ($t in $Tools) {
+        # With -Only, also look at what the chosen tools need
+        $needed = @($Tools | Where-Object { $_.Key -in $OnlyKeys -and $_.Needs -eq $t.Key }).Count
+        if ($OnlyKeys.Count -and $t.Key -notin $OnlyKeys -and -not $needed) { continue }
+        $r = & $t.Detect
+        if ($r) { $have.Tools[$t.Key] = $r; Ok "$($t.Name) $($r.Version)  ($($r.Path))" } else { $missing += $t.Name }
+    }
+    if (Test-Wanted 'fonts') {
+        foreach ($f in $Fonts) { if (Find-Font $f) { $have.Fonts += $f.Key; Ok $f.Name } else { $missing += $f.Name } }
+    }
+    if (Test-Wanted 'terminal') {
+        $have.Terminal = Find-TerminalMode
+        if ($have.Terminal) { Ok "Terminal: $($TerminalNames[$have.Terminal])" } else { $missing += 'Terminal setup' }
+    }
+    if (-not $OnlyKeys.Count) {
+        foreach ($a in $EditorApps) {
+            $r = Find-EditorApp $a
+            if ($r) { $have.Editors[$a.Key] = $r; Ok "$($a.Name) $($r.Version)" } else { $missing += $a.Name }
+        }
+        foreach ($d in $Databases) {
+            $svc = Find-DbService $d.Service
+            if ($svc) { $have.Databases[$d.Name] = "$($svc.Name), $($svc.StartType)"; Ok "$($d.Name)  (service $($svc.Name), $($svc.StartType))" } else { $missing += $d.Name }
+        }
+        foreach ($c in $DbClients) {
+            $name = Get-ShortName $c.Name
+            if (Test-WingetInstalled $c.Winget) { $have.Clients += $name; Ok $name } else { $missing += $name }
+        }
+    }
+    if ($missing.Count) { Info "Not installed: $($missing -join ', ')" }
+    if ($have.PhpEnvs.Count -gt 1) {
+        Warn 'Both Herd and Laragon are installed. They can fight over which PHP is first in PATH.'
+        if ($have.Tools.php) { Warn "PHP that runs now: $($have.Tools.php.Path)" }
+    }
+    return $have
 }
-if ($found.Count -gt 1) {
-    Warn 'Both Herd and Laragon are installed. They can fight over which PHP is first in PATH.'
-    $first = Get-CmdVersion php
-    if ($first) { Warn "PHP that runs now: $($first.Path)" }
+
+# --- 2. All the questions ---------------------------------------------------
+function Select-Items([string]$Question, $Items, [scriptblock]$Label, [scriptblock]$IsDefault = { $false }) {
+    # One list question about the items that are not installed yet. Returns the picked items.
+    $Items = @($Items)
+    if (-not $Items.Count) { return }
+    $labels = @($Items | ForEach-Object { & $Label $_ })
+    $default = @(for ($i = 0; $i -lt $Items.Count; $i++) { if (& $IsDefault $Items[$i]) { $i } })
+    foreach ($i in @(Ask-MultiChoice $Question $labels $default)) { $Items[$i] }
 }
-if ($OnlyKeys.Count) {
-    Info "Only: $($OnlyKeys -join ', ')"   # Herd / Laragon are detected (Node.js goes through Herd) but not offered
-} elseif ($found.Count -eq 0) {
-    Warn 'Neither Herd nor Laragon is installed.'
-    if ($CheckOnly) {
-        Add-Result 'PHP environment' 'MISSING' 'Herd or Laragon'
-    } else {
+$AboutLabel = { param($x) if ($x.About) { "$($x.Name)  ($($x.About))" } else { $x.Name } }
+
+function Get-Plan($Have) {
+    $p = @{ Have = $Have; PhpEnv = ''; Tools = @(); Fonts = @(); Terminal = 'none'; PwshDefault = $false; Hint = ''; Editors = @(); Databases = @(); Clients = @(); Manual = $false; Todo = @() }
+    $hasPhp = [bool]$Have.Tools.php
+
+    if (-not $OnlyKeys.Count -and -not $Have.PhpEnvs.Count) {
         $c = Ask-Choice 'Install a PHP environment? (pick one)' @(
             'Laravel Herd   (recommended for Laravel: PHP, Composer, Laravel installer, Node via nvm)',
             'Laragon        (PHP, Apache/Nginx, MySQL in one place)',
-            'Official PHP   (php.net build via winget; Composer installed next from getcomposer.org)',
-            'Skip') 1
-        if ($c -eq 3) {
-            try {
-                if (Install-OfficialPhp) {
-                    Update-SessionPath
-                    $r = Get-CmdVersion php
-                    if ($r) { Ok "PHP $($r.Version) installed"; Add-Result 'PHP (official)' 'installed' $r.Version }
-                    else { Warn 'PHP installed but not visible in this terminal yet (open a new terminal).'; Add-Result 'PHP (official)' 'installed (new terminal)' '' }
-                } else { Add-Result 'PHP (official)' 'FAILED' 'https://windows.php.net/download/' }
-            } catch { Err "PHP: $($_.Exception.Message)"; Add-Result 'PHP (official)' 'FAILED' 'https://windows.php.net/download/' }
-        } elseif ($c -le 2) {
-            $e = $PhpEnvs[$c - 1]
-            try {
-                if (Install-Tool $e) {
-                    Update-SessionPath
-                    $r = & $e.Detect
-                    if ($r) {
-                        Ok "$($e.Name) installed"; $found[$e.Key] = $r
-                        Add-Result $e.Name 'installed' $r.Path
-                        # Installer done (winget waited for it). Now wait for the app's own first-run setup.
-                        if ($e.Key -eq 'herd') { $null = Wait-HerdReady }
-                        if ($e.Key -eq 'laragon') { Wait-LaragonReady $r.Path }
-                    } else { Warn "$($e.Name) installed but not detected yet; open it once, then re-run." ; Add-Result $e.Name 'installed (open it once)' '' }
-                } else { Add-Result $e.Name 'FAILED' $e.Url }
-            } catch { Err "$($e.Name): $($_.Exception.Message)"; Add-Result $e.Name 'FAILED' $e.Url }
-        } else {
-            Info 'Skipped PHP environment.'
-            Add-Result 'PHP environment' 'skipped' ''
+            'Official PHP   (php.net build via winget, with Composer from getcomposer.org)',
+            $(if ($hasPhp) { "Keep the PHP that is here ($($Have.Tools.php.Version))" } else { 'None' })) $(if ($hasPhp) { 4 } else { 1 })
+        $p.PhpEnv = @('herd', 'laragon', 'official', '')[$c - 1]
+    }
+    $bundled = $Have.PhpEnvs.Count -or $p.PhpEnv -in 'herd', 'laragon'   # these bring Composer
+
+    # Tools
+    if ($OnlyKeys.Count) {
+        $p.Tools = @($Tools | Where-Object { $_.Key -in $OnlyKeys -and -not $Have.Tools[$_.Key] } | ForEach-Object { $_.Key })   # naming a tool is asking for it
+    } else {
+        $offer = @($Tools | Where-Object {
+            -not $_.Bundled -and -not $Have.Tools[$_.Key] -and ($_.Key -ne 'composer' -or (-not $bundled -and $hasPhp -and $p.PhpEnv -ne 'official'))
+        })
+        $p.Tools = @(Select-Items 'Install tools?' $offer $AboutLabel { param($x) -not $x.Optional } | ForEach-Object { $_.Key })
+        if ($p.PhpEnv -eq 'official' -and -not $Have.Tools.composer) { $p.Tools = @('composer') + $p.Tools }
+        foreach ($t in $Tools | Where-Object { $_.Key -in $p.Tools -and $_.Needs -and $_.Key -ne 'composer' }) {
+            if (-not $Have.Tools[$t.Needs] -and $t.Needs -notin $p.Tools) {
+                $n = $Tools | Where-Object { $_.Key -eq $t.Needs }
+                Info "$($t.Name) needs $($n.Name), so it is added."
+                $p.Tools += $n.Key
+            }
         }
     }
-} else {
-    foreach ($k in $found.Keys) { Add-Result (($PhpEnvs | Where-Object { $_.Key -eq $k }).Name) 'present' $found[$k].Version }
-}
-# Herd/Laragon PHP may not be in this session's PATH yet
-foreach ($r in $found.Values) {
-    if ($r.PhpBin -and (Test-Path (Join-Path $r.PhpBin 'php.exe')) -and -not (Get-Command php -ErrorAction SilentlyContinue)) {
-        $env:Path = "$($r.PhpBin);$env:Path"
-    }
-}
-$UseHerd = [bool]$found['herd']
-if ($OnlyKeys.Count) { }
-elseif ($UseHerd) { Set-HerdPhpVersions }
-elseif ($found['laragon']) { Info 'Laragon: add more PHP versions by unzipping them into laragon\bin\php (Menu > PHP > Version to switch).' }
 
-# --- Other tools -----------------------------------------------------------
-Step 'Tools'
-$state = @{}
-foreach ($t in $Tools) {
-    if ($OnlyKeys.Count -and $t.Key -notin $OnlyKeys) { continue }
-    $r = & $t.Detect
-    if ($r) {
-        $state[$t.Key] = $true
-        Ok "$($t.Name) $($r.Version)  ($($r.Path))"
-        Add-Result $t.Name 'present' $r.Version
-        continue
+    # Fonts
+    if (Test-Wanted 'fonts') {
+        $fontDefault = { param($x) $OnlyKeys.Count -and $x.Default }   # optional, unless asked for with -Only
+        $offer = @($Fonts | Where-Object { $_.Key -notin $Have.Fonts })
+        $p.Fonts = @(Select-Items 'Install fonts?' $offer $AboutLabel $fontDefault | ForEach-Object { $_.Key })
     }
-    $state[$t.Key] = $false
 
-    if ($t.Key -eq 'composer' -and $UseHerd) {
-        Warn 'Composer comes with Herd. Open Herd once so it is added to PATH.'
-        Add-Result $t.Name 'MISSING' 'comes with Herd'
-        continue
+    # Terminal: asked when it is not set up yet, or when it was asked for by name
+    if ($Terminal) { $p.Terminal = $Terminal }
+    elseif ((Test-Wanted 'terminal') -and ($OnlyKeys.Count -or -not $Have.Terminal)) {
+        # Changes the profile, so the default is to leave it alone (unless the terminal was asked for with -Only)
+        $default = if ($OnlyKeys.Count -and -not $Have.Terminal) { 1 } else { 3 }
+        $plus = if ((Find-Pwsh) -or 'powershell' -in $p.Tools) { '' } else { '; also installs PowerShell 7' }
+        $c = Ask-Choice "Set up the terminal (PowerShell 7)?$(if (@(Get-WindowsTerminalSettings).Count) { ' Windows Terminal will then open PowerShell 7 instead of the old one.' })" @(
+            "Suggestions + autocomplete   (suggestions while typing, Tab menu, git branch in the prompt$plus)",
+            'The same + Oh My Posh        (styled prompt; also installs a font with icons, 128 MB)',
+            'Leave it as it is') $default
+        $p.Terminal = @('suggestions', 'ohmyposh', 'none')[$c - 1]
     }
-    if ($t.Bundled) {
-        Warn "$($t.Name) not found. It comes with Herd / Laragon (open the app once), or pick Official PHP above."
-        Add-Result $t.Name 'MISSING' 'Herd / Laragon / official PHP'
-        continue
+    # Set up earlier, but Windows Terminal still opens the old one
+    if ($Have.Terminal -and $p.Terminal -eq 'none' -and -not $Terminal -and ($OnlyKeys.Count -or -not $Yes) -and
+        @(Get-WindowsTerminalSettings | Where-Object { -not (Test-PwshIsDefault $_) }).Count) {
+        $p.PwshDefault = Ask-YesNo 'Windows Terminal still opens the old Windows PowerShell. Make it open PowerShell 7?' $true
     }
-    # With -Only the needed tool may not have been looked at yet
-    if ($t.Needs -and -not $state.ContainsKey($t.Needs)) { $state[$t.Needs] = [bool](& ($Tools | Where-Object { $_.Key -eq $t.Needs }).Detect) }
-    if ($t.Needs -and -not $state[$t.Needs]) {
-        Warn "$($t.Name) skipped: needs $($t.Needs) first."
-        Add-Result $t.Name 'skipped' "needs $($t.Needs)"
-        continue
+    if ($p.Terminal -eq 'ohmyposh' -and 'jetbrains-nerd' -notin $Have.Fonts) { $p.Fonts = @($p.Fonts | Where-Object { $_ -ne 'jetbrains-nerd' }) }   # installed with the terminal
+
+    if (-not $OnlyKeys.Count) {
+        $p.Editors = @(Select-Items 'Install editors?' @($EditorApps | Where-Object { -not $Have.Editors[$_.Key] }) $AboutLabel | ForEach-Object { $_.Key })
+        $p.Databases = @(Select-Items 'Install database servers? (native, official installers)' @($Databases | Where-Object { -not $Have.Databases[$_.Name] }) $AboutLabel | ForEach-Object { $_.Name })
+        $p.Clients = @(Select-Items 'Install database GUI clients?' @($DbClients | Where-Object { (Get-ShortName $_.Name) -notin $Have.Clients }) { param($x) $x.Name } | ForEach-Object { Get-ShortName $_.Name })
+        if ($p.Databases.Count -or @(Get-AutoDbServices).Count) {
+            $p.Manual = Ask-YesNo 'Database services start with Windows and use memory all the time. Start them only when you work instead?' $true
+        }
     }
-    if ($CheckOnly) {
-        Warn "$($t.Name) not found."
-        Add-Result $t.Name 'MISSING' $(if ($t.Url) { $t.Url } else { "npm i -g $($t.Npm)" })
-        continue
+    return $p
+}
+
+function Get-PlanNames($Plan) {
+    # Names of everything the plan installs, in the order it happens
+    if ($Plan.PhpEnv -eq 'official') { 'PHP (official)' } elseif ($Plan.PhpEnv) { ($PhpEnvs | Where-Object { $_.Key -eq $Plan.PhpEnv }).Name }
+    $Plan.Databases
+    ($Tools | Where-Object { $_.Key -in $Plan.Tools }).Name
+    ($Fonts | Where-Object { $_.Key -in $Plan.Fonts }).Name
+    if ($Plan.Terminal -notin '', 'none') { "Terminal ($($TerminalNames[$Plan.Terminal]))" }
+    if ($Plan.PwshDefault) { 'PowerShell 7 as the default in Windows Terminal' }
+    ($EditorApps | Where-Object { $_.Key -in $Plan.Editors }).Name
+    $Plan.Clients
+}
+
+function Show-Plan($Plan) {
+    $names = @(Get-PlanNames $Plan | Where-Object { $_ })
+    if (-not $names.Count) { Info 'Nothing to install.'; return }
+    Step 'Ready to install'
+    Info ($names -join ', ')
+    if ($Plan.PhpEnv -eq 'herd')    { Attention "Herd: answer the Windows Defender question of its installer, then finish the setup in Herd's own window." }
+    if ($Plan.PhpEnv -eq 'laragon') { Attention 'Laragon: add it to PATH from its menu when this script asks.' }
+    if ($Plan.Databases.Count)      { Attention "$($Plan.Databases -join ', '): choose the admin password in the setup window of each one." }
+    if ($Plan.PhpEnv -in 'herd', 'laragon' -or $Plan.Databases.Count) { Info 'These come first. After them, only Windows itself may ask for permission (UAC) for some installers.' }
+    else { Info 'Nothing will be asked after this; only Windows itself may ask for permission (UAC) for some installers.' }
+}
+
+# --- 3. Installing ----------------------------------------------------------
+function Invoke-PhpEnvInstall([string]$Key) {
+    if (-not $Key) { return }
+    Step 'PHP environment'
+    if ($Key -eq 'official') {
+        try {
+            if (Install-OfficialPhp) {
+                Update-SessionPath
+                $r = Get-CmdVersion php
+                if ($r) { Ok "PHP $($r.Version) installed"; Add-Result 'PHP (official)' 'installed' $r.Version }
+                else { Info 'PHP installed (open a new terminal to use it).'; Add-Result 'PHP (official)' 'installed (new terminal)' '' }
+            } else { Add-Result 'PHP (official)' 'FAILED' 'https://windows.php.net/download/' }
+        } catch { Err "PHP: $($_.Exception.Message)"; Add-Result 'PHP (official)' 'FAILED' 'https://windows.php.net/download/' }
+        return
     }
-    if ($t.Warning) { Warn $t.Warning }
-    $q = if ($t.Optional) { "$($t.Name) is not installed. Install it? (optional)" } else { "$($t.Name) is not installed. Install it?" }
-    # Naming a tool in -Only is asking for it, so the default is Yes even when it is optional
-    if (-not (Ask-YesNo $q ($OnlyKeys.Count -gt 0 -or -not $t.Optional))) {
-        Info "Skipped $($t.Name)."
-        Add-Result $t.Name 'skipped' ''
-        continue
-    }
+    $e = $PhpEnvs | Where-Object { $_.Key -eq $Key }
     try {
-        # Herd ships nvm: install Node through Herd instead of a separate Node.js
-        $ok = if ($t.Key -eq 'node' -and $UseHerd -and (Test-HerdCli)) { Install-NodeWithHerd } else { Install-Tool $t }
-        if ($ok) {
+        if (-not (Install-Tool $e)) { Add-Result $e.Name 'FAILED' $e.Url; return }
+        Update-SessionPath
+        $r = & $e.Detect
+        if (-not $r) { Warn "$($e.Name) installed but not detected yet."; Add-Result $e.Name 'installed (open it once)' ''; return }
+        Ok "$($e.Name) installed"
+        $Plan.Have.PhpEnvs[$e.Key] = $r
+        Add-Result $e.Name 'installed' $r.Path
+        # The installer is done. Now wait for the app's own first-run setup.
+        if ($e.Key -eq 'herd')    { $null = Wait-HerdReady }
+        if ($e.Key -eq 'laragon') { Wait-LaragonReady $r.Path }
+    } catch { Err "$($e.Name): $($_.Exception.Message)"; Add-Result $e.Name 'FAILED' $e.Url }
+}
+
+function Invoke-ToolInstall($Plan) {
+    $useHerd = [bool]$Plan.Have.PhpEnvs.herd
+    if ($Plan.Tools.Count) { Step 'Tools' }
+    foreach ($t in $Tools | Where-Object { $_.Key -in $Plan.Tools }) {
+        # It may have arrived with something installed a moment ago (Herd brings Node.js)
+        $r = & $t.Detect
+        if ($r) { Ok "$($t.Name) $($r.Version)  ($($r.Path))"; Add-Result $t.Name 'installed' $r.Version; continue }
+        if ($t.Needs) {
+            $n = $Tools | Where-Object { $_.Key -eq $t.Needs }
+            if (-not (& $n.Detect)) { Warn "$($t.Name) not installed: it needs $($n.Name) first."; Add-Result $t.Name 'MISSING' "install $($n.Name) first, then run this again"; continue }
+        }
+        try {
+            # Herd ships nvm: install Node through Herd instead of a separate Node.js
+            $ok = if ($t.Key -eq 'node' -and $useHerd -and (Test-HerdCli)) { Install-NodeWithHerd } else { Install-Tool $t }
+            if (-not $ok) { Add-Result $t.Name 'FAILED' $t.Url; continue }
             Update-SessionPath
             $r = & $t.Detect
-            if ($r) {
-                $state[$t.Key] = $true
-                Ok "$($t.Name) $($r.Version) installed and verified"
-                Add-Result $t.Name 'installed' $r.Version
-            } else {
-                Warn "$($t.Name) installed but not visible in this terminal yet (open a new terminal)."
-                Add-Result $t.Name 'installed (new terminal)' ''
-            }
-            if ($t.Note) { Warn $t.Note }
-        } else {
-            Add-Result $t.Name 'FAILED' $t.Url
-        }
-    } catch {
-        Err "$($t.Name): $($_.Exception.Message)"
-        Add-Result $t.Name 'FAILED' $t.Url
+            if ($r) { Ok "$($t.Name) $($r.Version) installed and verified"; Add-Result $t.Name 'installed' $r.Version }
+            else { Info "$($t.Name) installed (open a new terminal to use it)."; Add-Result $t.Name 'installed (new terminal)' '' }
+            if ($t.Todo) { Add-Todo "$($t.Name): $($t.Todo)" }
+        } catch { Err "$($t.Name): $($_.Exception.Message)"; Add-Result $t.Name 'FAILED' $t.Url }
     }
 }
 
-# --- Fonts -----------------------------------------------------------------
-if (Test-Wanted 'fonts') { Invoke-FontStep }
+function Add-PresentResults($Plan) {
+    # Summary lines for what was here before, and for PHP / Composer, which come with the PHP environment
+    $have = $Plan.Have
+    foreach ($e in $PhpEnvs) { if ($have.PhpEnvs[$e.Key] -and -not ($summary | Where-Object { $_.Tool -eq $e.Name })) { Add-Result $e.Name 'present' $have.PhpEnvs[$e.Key].Version } }
+    foreach ($t in $Tools) {
+        if ($have.Tools[$t.Key]) { Add-Result $t.Name 'present' $have.Tools[$t.Key].Version; continue }
+        if ($OnlyKeys.Count -or $t.Key -notin 'php', 'composer' -or ($summary | Where-Object { $_.Tool -in $t.Name, "$($t.Name) (official)" })) { continue }
+        $r = & $t.Detect
+        $app = if ($have.PhpEnvs.herd) { 'Herd' } elseif ($have.PhpEnvs.laragon) { 'Laragon' } else { '' }
+        if ($r) { Add-Result $t.Name 'installed' "$($r.Version)$(if ($app) { ", with $app" })" }
+        elseif ($app) { Add-Result $t.Name 'MISSING' "open $app and finish its setup, then open a new terminal" }
+        elseif ($CheckOnly) { Add-Result $t.Name 'MISSING' $(if ($t.Url) { $t.Url } else { 'comes with Herd / Laragon / official PHP' }) }
+        else { Add-Result $t.Name 'skipped' 'no PHP environment chosen' }
+    }
+    foreach ($f in $Fonts) { if ($f.Key -in $have.Fonts) { Add-Result $f.Name 'present' '' } }
+    if ($have.Terminal -and -not ($summary | Where-Object { $_.Tool -eq 'Terminal' })) { Add-Result 'Terminal' 'present' $TerminalNames[$have.Terminal] }
+    foreach ($a in $EditorApps) { if ($have.Editors[$a.Key]) { Add-Result $a.Name 'present' $have.Editors[$a.Key].Version } }
+    foreach ($d in $Databases)  { if ($have.Databases[$d.Name]) { Add-Result $d.Name 'present' $have.Databases[$d.Name] } }
+    foreach ($c in $have.Clients) { Add-Result $c 'present' '' }
+}
 
-# --- Terminal --------------------------------------------------------------
-if (Test-Wanted 'terminal') { Invoke-TerminalStep }
+function Add-MissingResults($Have) {
+    # -CheckOnly: also list what is not installed
+    foreach ($t in $Tools) {
+        if ($Have.Tools[$t.Key] -or ($summary | Where-Object { $_.Tool -eq $t.Name }) -or ($OnlyKeys.Count -and $t.Key -notin $OnlyKeys)) { continue }
+        Add-Result $t.Name $(if ($t.Optional -and -not $OnlyKeys.Count) { 'not installed' } else { 'MISSING' }) $(if ($t.Url) { $t.Url } else { "npm i -g $($t.Npm)" })
+    }
+    # A font that is just another choice is not something missing
+    if ('fonts' -in $OnlyKeys) { foreach ($f in $Fonts) { if ($f.Key -notin $Have.Fonts) { Add-Result $f.Name $(if ($f.Default) { 'MISSING' } else { 'not installed' }) $f.Url } } }
+    if ('terminal' -in $OnlyKeys -and -not $Have.Terminal) { Add-Result 'Terminal' 'MISSING' 'run with -Only terminal' }
+}
 
-# --- Editors ---------------------------------------------------------------
-if (-not $OnlyKeys.Count) { Invoke-EditorStep }
+# --- Main flow --------------------------------------------------------------
+if (-not $Plan) {
+    $have = Get-Installed
+    if ($CheckOnly) { $Plan = @{ Have = $have; Todo = @() } }
+    else {
+        $Plan = Get-Plan $have
+        Show-Plan $Plan
+        if ($PlanOnly) { return $Plan }
+        if (@(Get-PlanNames $Plan | Where-Object { $_ }).Count -and -not (Ask-YesNo 'Start now?' $true)) { Info 'Nothing was installed.'; exit 0 }
+    }
+}
+if ($PlanOnly) { return $Plan }
 
-# --- Databases + GUI clients -------------------------------------------------
-if (-not $OnlyKeys.Count) { Invoke-DatabaseStep }
+if (-not $CheckOnly) {
+    # What needs the user comes first; the rest runs by itself
+    Invoke-PhpEnvInstall $Plan.PhpEnv
+    if (-not $OnlyKeys.Count -and $Plan.Have.PhpEnvs.herd) { Set-HerdPhpVersions }
+    Invoke-DatabaseInstall $Plan.Databases $Plan.Manual
+    Invoke-ToolInstall $Plan
+    Invoke-FontInstall $Plan.Fonts
+    Invoke-TerminalInstall $Plan.Terminal
+    if ($Plan.PwshDefault) { Step 'Terminal'; Set-PwshAsDefault }
+    Invoke-EditorInstall $Plan.Editors
+    Invoke-ClientInstall $Plan.Clients
+    Update-SessionPath
+}
+Add-PresentResults $Plan
+if ($CheckOnly) { Add-MissingResults $Plan.Have }
 
 # --- Summary ---------------------------------------------------------------
 Step 'Summary'
-$summary | Format-Table -AutoSize | Out-String -Width 200 | ForEach-Object { Log $_ 'White' }
-Log "Log file: $LogFile" 'DarkGray'
-Log 'Tip: open a new terminal so every new tool is on PATH.' 'Cyan'
-
-if ($OnlyKeys.Count) {
-    # 'not installed' = a font that is just another choice, not something missing
-    if (@($summary | Where-Object { $_.Status -notmatch '^(present|installed|not installed)' }).Count) { exit 1 } else { exit 0 }
+$summary | Format-Table -AutoSize | Out-String -Width 200 | ForEach-Object { Log $_.TrimEnd() 'White' }
+$problems = @($summary | Where-Object { $_.Status -cmatch '^(FAILED|MISSING|partly|not detected)|open it once' })
+foreach ($x in $problems) {
+    $what = switch -Regex ($x.Status) { '^FAILED' { "did not install. Run this again, or get it here: $($x.Detail)" } '^MISSING' { "missing: $($x.Detail)" } 'open it once' { 'open it once, then run this again' } default { "$($x.Status): $($x.Detail)" } }
+    Add-Todo "$($x.Tool) $what"
 }
+$Plan.Hint = $script:Hint
+$Plan.Todo = @($todo)   # jahiz.ps1 shows these again at the very end
+if ($PSBoundParameters.ContainsKey('Plan')) { }   # jahiz.ps1 shows them, together with the ones of the editor tool
+elseif ($todo.Count) {
+    Log "`nStill to do:" 'Yellow'
+    foreach ($t in $todo) { Log "  - $t" 'Yellow' }
+} elseif (-not $CheckOnly) { Log "`nEverything you chose is ready." 'Green' }
+Log "`nLog file: $LogFile" 'DarkGray'
+if (-not $CheckOnly -and -not $PSBoundParameters.ContainsKey('Plan')) { Log ("Open a new terminal so every new tool is on PATH. $script:Hint".Trim()) 'Cyan' }
+
+if ($problems.Count -and ($OnlyKeys.Count -or -not $CheckOnly)) { exit 1 }
+if ($OnlyKeys.Count -or -not $CheckOnly) { exit 0 }   # what was not chosen is not a problem
 $ready = [bool](Get-Command php -ErrorAction SilentlyContinue) -and [bool](Get-Command node -ErrorAction SilentlyContinue)
 if ($ready) { exit 0 } else { exit 1 }

@@ -8,7 +8,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\editor\jahiz-editor.ps1 [o
 
 | Option | Values | Meaning |
 |---|---|---|
-| `-Target` | `cursor`, `code`, `both` | Which editor to set up. Asked if omitted. |
+| `-Target` | `cursor`, `code`, `both` | Which editor to set up. If omitted, asks; only installed editors are offered. |
 | `-Source` | `phpstorm`, `vscode`, `recommended`, `author` | Where settings come from. Asked if omitted. (`builtin` still works as `author`.) |
 | `-Yes` | switch | Accept every default, ask nothing. |
 | `-SkipSettings` | switch | Install extensions only; leave settings and shortcuts alone. |
@@ -40,8 +40,7 @@ Before installing anything, the script checks that `php` and `node` are on PATH.
 If one is missing it asks "Run the dev tools setup (env) first?" (default yes).
 
 - It finds the env tool at `..\env\jahiz-env.ps1` (clone), in the same folder, or downloads it from the latest release.
-- `env` exit code 0 means PHP and Node.js are available. The editor refreshes PATH and continues.
-  If something is still missing it warns and carries on.
+- Afterwards the editor refreshes PATH and continues. If something is still missing it warns and carries on.
 - Answer no, or pass `-SkipEnvCheck`, to skip it.
 
 See [How this repo is organized](../architecture.md) and the [env tool](../env/usage.md).
@@ -59,21 +58,31 @@ See [How this repo is organized](../architecture.md) and the [env tool](../env/u
 
 ## Opinionated settings are asked, not forced
 
-After the source, the script asks (default yes for each, `-Yes` accepts all):
+After the source, one list asks which parts to apply. All are preselected: Enter takes them all, `1,3` only those, `0` none.
+The author's preset is applied as a whole, so this question is skipped for it.
 
-| Question | What it changes |
+| Part | What it changes |
 |---|---|
+| Color theme | The theme of the source, when it has one |
+| PHP interpreter | See [PHP interpreter](#php-interpreter) |
 | Performance settings | See [Performance settings](#performance-settings) |
-| Recommended editor settings | Pint as PHP formatter, Prettier for TS/JS/JSON/Vue, Intelephense as the PHP engine, breadcrumbs nav bar, command center, auto save on focus change, linked tag editing |
+| Editor settings | Pint as PHP formatter, Prettier for TS/JS/JSON/Vue, Intelephense as the PHP engine, breadcrumbs nav bar, command center, auto save on focus change, linked tag editing |
 | PhpStorm-style shortcuts | `Shift Shift` = search, `Alt+Home` = nav bar, `Ctrl+Alt+N` = new file at path |
 | JetBrains-style file icons | Installs the icon theme and selects it |
 
-Answer no to keep your editor exactly as it is in that area.
+What you leave out stays exactly as it is.
 
 ## PHP interpreter
 
 Candidates come from PhpStorm, Herd (`%USERPROFILE%\.config\herd\bin\php*`) and `php.exe` on PATH.
-Each one is run once to read its real version. You choose the latest or pick from the list.
+Each one is run once to read its real version. With more than one you pick from a list; the author's preset and `-Yes` take the latest.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The editor is set up |
+| 1 | Something needs you: an extension failed, settings could not be written, or the editor named in `-Target` was not found. *Still to do* lists it. |
 
 ## Safety
 
@@ -100,7 +109,7 @@ The Docker extension is installed only when `docker` is available on the PC.
 ## Database extensions
 
 Before installing, the script asks which database extension to add (pick any or none; `-Yes` picks none).
-Extensions already installed are marked `[installed]` and are skipped.
+Extensions that are already installed are not offered.
 
 | Choice | Extensions | Works with |
 |---|---|---|

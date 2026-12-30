@@ -102,6 +102,21 @@ jobs:
             }
           }
 
+      - name: Questions first, and "no" installs nothing (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $out = 'n' | powershell -NoProfile -ExecutionPolicy Bypass -File .\jahiz.ps1 -Only nest | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'Ready to install' -or $out -notmatch 'Nothing was installed' -or $out -match 'Installing ===') { exit 1 }
+
+      - name: editor that is not installed (says so and fails)
+        shell: powershell
+        run: |
+          $out = powershell -NoProfile -ExecutionPolicy Bypass -File .\editor\jahiz-editor.ps1 -Target cursor -Yes -SkipEnvCheck | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -ne 1 -or $out -notmatch 'Cursor was not found') { exit 1 }
+          exit 0
+
       - name: jahiz -Only fonts (PowerShell 7; really installs, the machine is thrown away)
         shell: pwsh
         run: |
@@ -137,6 +152,27 @@ jobs:
           $found = pwsh -Command 'Write-Output mine=$mine; (Get-Module -ListAvailable CompletionPredictor, posh-git).Name'   # no double quotes: 5.1 drops them
           Write-Host $found
           if ("$found" -notmatch 'mine=1' -or "$found" -notmatch 'CompletionPredictor' -or "$found" -notmatch 'posh-git') { exit 1 }
+
+      - name: Windows Terminal opens PowerShell 7 (from Windows PowerShell 5.1; comments and other profiles stay)
+        shell: powershell
+        run: |
+          # The folder of the Preview edition: the normal one runs on this machine and rewrites its own file
+          $f = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json"
+          New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
+          Set-Content $f @'
+          { // my settings
+            "defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}",
+            "profiles": { "list": [ { "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell" }, ] }
+          }
+          '@
+          foreach ($i in 1, 2) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\env\jahiz-env.ps1 -Only terminal -Terminal suggestions -Yes
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $text = Get-Content $f -Raw
+          Write-Host $text
+          if ($text -notmatch '"defaultProfile": "\{574e775e' -or $text -notmatch '// my settings' -or $text -notmatch '"Windows PowerShell"' -or
+              ([regex]::Matches($text, '"guid": "\{574e775e')).Count -ne 1) { exit 1 }
 
       - name: jahiz -Terminal ohmyposh (switches the block, installs Oh My Posh and the Nerd Font)
         shell: pwsh
