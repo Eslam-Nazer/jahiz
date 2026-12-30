@@ -50,7 +50,7 @@ param(
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.5.2'
+$ScriptVersion = '0.6.0'
 if ($Version) { Write-Output "jahiz-editor $ScriptVersion"; return }
 if ($Source -eq 'builtin') { $Source = 'author' }   # old name
 
@@ -301,17 +301,42 @@ function Get-VsCodeDeprecations {
     return $script:VsCodeDeprecations
 }
 
+$script:Lookups = @{}   # "registry id" -> what the registry answered
+
+function Get-LookupsAhead([string[]]$Ids, [string]$Registry) {
+    # Looks all of them up together instead of one after the other. What fails here is looked up again on its own.
+    $Ids = @($Ids | Where-Object { $_ } | Select-Object -Unique)
+    if (-not $Ids.Count) { return }
+    try {
+        if ($Registry -eq 'marketplace') {
+            $body = @{ filters = @(@{ criteria = @($Ids | ForEach-Object { @{ filterType = 7; value = $_ } }); pageSize = $Ids.Count }); flags = 0x200 } | ConvertTo-Json -Depth 6
+            $res = Invoke-RestMethod -Method Post -Uri 'https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery' `
+                -Headers @{ Accept = 'application/json;api-version=3.0-preview.1' } -ContentType 'application/json' -Body $body -TimeoutSec 30 -ErrorAction Stop
+            foreach ($e in $res.results[0].extensions) { $script:Lookups["marketplace $($e.publisher.publisherName).$($e.extensionName)".ToLower()] = $e }
+        } else {
+            Add-Type -AssemblyName System.Net.Http
+            [Net.ServicePointManager]::DefaultConnectionLimit = 6
+            $http = New-Object Net.Http.HttpClient
+            $http.Timeout = [TimeSpan]::FromSeconds(30)
+            $calls = @($Ids | ForEach-Object { @{ Id = $_; Task = $http.GetStringAsync("https://open-vsx.org/api/$($_.Replace('.', '/'))") } })
+            foreach ($c in $calls) { try { $script:Lookups["openvsx $($c.Id)".ToLower()] = ConvertFrom-Json $c.Task.GetAwaiter().GetResult() } catch { } }
+            $http.Dispose()
+        }
+    } catch { }
+}
+
 function Get-ExtensionInfo([string]$Id, [string]$Registry) {
     $pub, $name = $Id.Split('.', 2)
+    $known = $script:Lookups["$Registry $Id".ToLower()]
     if ($Registry -eq 'openvsx') {
-        $data = Invoke-WithRetry {
+        $data = if ($known) { $known } else { Invoke-WithRetry {
             try {
                 Invoke-RestMethod -Uri ("https://open-vsx.org/api/{0}/{1}" -f $pub, $name) -TimeoutSec 30 -ErrorAction Stop
             } catch {
                 if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return $null }
                 throw
             }
-        } "Look up $Id" 'open-vsx.org'
+        } "Look up $Id" 'open-vsx.org' }
         if ($null -eq $data -or $data.error) { return @{ Exists = $false } }
         $repl = $null
         if ($data.replacement -and $data.replacement.url -match '/extension/([^/]+)/([^/?#]+)') { $repl = "$($Matches[1]).$($Matches[2])" }
@@ -319,11 +344,11 @@ function Get-ExtensionInfo([string]$Id, [string]$Registry) {
     }
     else {
         $body = @{ filters = @(@{ criteria = @(@{ filterType = 7; value = $Id }); pageSize = 1 }); flags = 0x200 } | ConvertTo-Json -Depth 6
-        $res = Invoke-WithRetry {
+        $res = if ($known) { $null } else { Invoke-WithRetry {
             Invoke-RestMethod -Method Post -Uri 'https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery' `
                 -Headers @{ Accept = 'application/json;api-version=3.0-preview.1' } -ContentType 'application/json' -Body $body -TimeoutSec 30 -ErrorAction Stop
-        } "Look up $Id" 'marketplace.visualstudio.com'
-        $ext = @($res.results[0].extensions) | Select-Object -First 1
+        } "Look up $Id" 'marketplace.visualstudio.com' }
+        $ext = if ($known) { $known } else { @($res.results[0].extensions) | Select-Object -First 1 }
         if (-not $ext) { return @{ Exists = $false } }
         $dep = (Get-VsCodeDeprecations)[$Id.ToLower()]
         $repl = $null
@@ -331,6 +356,8 @@ function Get-ExtensionInfo([string]$Id, [string]$Registry) {
         return @{ Exists = $true; Deprecated = [bool]$dep; ReplacementId = $repl; Version = $ext.versions[0].version }
     }
 }
+
+function Note($m) { if ($DryRun) { Warn $m } else { Info $m } }   # normal while installing (there is another candidate), worth fixing in the catalogue
 
 # Pick the first candidate that exists and is not deprecated (following replacements).
 function Resolve-Slot($slot, [string]$Registry) {
@@ -343,12 +370,12 @@ function Resolve-Slot($slot, [string]$Registry) {
         $seen[$id.ToLower()] = $true
         try { $info = Get-ExtensionInfo $id $Registry }
         catch { Warn "Could not check $id : $($_.Exception.Message)"; continue }
-        if (-not $info.Exists) { Warn "$id not found in $Registry"; continue }
+        if (-not $info.Exists) { Note "$id not found in $Registry"; continue }
         if ($info.Deprecated) {
             if ($info.ReplacementId) {
-                Warn "$id is DEPRECATED -> trying replacement $($info.ReplacementId)"
+                Note "$id is DEPRECATED -> trying replacement $($info.ReplacementId)"
                 $queue.Enqueue($info.ReplacementId)
-            } else { Warn "$id is DEPRECATED (no replacement published), trying next candidate" }
+            } else { Note "$id is DEPRECATED (no replacement published), trying next candidate" }
             continue
         }
         return @{ Id = $id; Version = $info.Version }
@@ -607,6 +634,7 @@ if ($DryRun) {
         $ed = $Editors[$t]
         Step "Dry run: $($ed.Label) ($($ed.Registry))"
         Wait-ForInternet $ed.Host
+        Get-LookupsAhead @($slots | ForEach-Object { $_.Ids }) $ed.Registry
         foreach ($slot in $slots) {
             $pick = Resolve-Slot $slot $ed.Registry
             if ($pick) {
@@ -843,25 +871,23 @@ foreach ($t in $targets) {
     $installed = @(@(& $ed.Cli --list-extensions 2>$null) | ForEach-Object { $_.Trim().ToLower() })   # always an array, even with 0 or 1 extension
     $roles = @{}
 
+    # 1. What to install: skip what is there, find a usable extension for the rest
+    $wanted = @($Catalog | Where-Object {
+        -not ($_.OnlyIf -and -not (Get-Command $_.OnlyIf -ErrorAction SilentlyContinue)) -and -not @($_.Ids | Where-Object { $installed -contains $_.ToLower() }).Count
+    })
+    Get-LookupsAhead @($wanted | ForEach-Object { $_.Ids }) $ed.Registry
+    $queue = @()
+    $there = 0
     foreach ($slot in $Catalog) {
-        Log ("`n- {0}" -f $slot.Name) 'White'
-
         # Skip extensions for tools that are not on this machine (saves editor RAM/CPU)
         if ($slot.OnlyIf -and -not (Get-Command $slot.OnlyIf -ErrorAction SilentlyContinue)) {
-            Info "Skipped: '$($slot.OnlyIf)' is not installed on this PC."
+            Info "$($slot.Name): skipped, '$($slot.OnlyIf)' is not installed on this PC."
             $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = ($slot.Ids[0]); Status = "skipped (no $($slot.OnlyIf))" }
             continue
         }
 
         $already = $slot.Ids | Where-Object { $installed -contains $_.ToLower() } | Select-Object -First 1
-        if ($already) {
-            Ok "$already already installed"
-            if ($slot.Role) { $roles[$slot.Role] = $already }
-            $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = $already; Status = 'already installed' }
-            continue
-        }
-
-        $pick = Resolve-Slot $slot $ed.Registry
+        $pick = if ($already) { @{ Id = $already } } else { Resolve-Slot $slot $ed.Registry }
         if (-not $pick -and $slot.Role -eq 'theme') {
             Info "$($slot.Name): not available in $($ed.Registry); the color theme is left unchanged in $($ed.Label)."
             $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = ($slot.Ids -join ' / '); Status = 'skipped: theme not in this registry' }
@@ -873,32 +899,38 @@ foreach ($t in $targets) {
             continue
         }
         if ($installed -contains $pick.Id.ToLower()) {
-            Ok "$($pick.Id) already installed"
+            $there++
             if ($slot.Role) { $roles[$slot.Role] = $pick.Id }
+            $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = $pick.Id; Status = 'already installed' }
             continue
         }
+        if (@($queue | Where-Object { $_.Id -eq $pick.Id }).Count) { continue }
+        $queue += @{ Slot = $slot; Id = $pick.Id }
+    }
+    if ($there) { Ok "$there extensions are already installed" }
 
-        Info "Installing $($pick.Id) v$($pick.Version)..."
-        try {
-            Invoke-WithRetry {
-                $out = & $ed.Cli --install-extension $pick.Id --force 2>&1 | Out-String
-                if ($LASTEXITCODE -ne 0) { throw $out.Trim() }
-            } "Install $($pick.Id)" $ed.Host | Out-Null
+    # 2. All of them in one call: starting the editor's command once per extension is what takes the time
+    if ($queue.Count) {
+        Info "Installing $($queue.Count) extensions..."
+        $cliArgs = @($queue | ForEach-Object { '--install-extension'; $_.Id }) + '--force'
+        & $ed.Cli @cliArgs 2>&1 | ForEach-Object { if ("$_" -match "^Extension '([^']+)'.* was successfully installed") { Ok $Matches[1] } }
+    }
 
-            # Verify by looking for the extension folder: no extra editor process (each CLI call costs ~150 MB RAM)
-            if (Test-ExtensionInstalled $ed.ExtDir $pick.Id) {
-                Ok "$($pick.Id) installed and verified"
-                $installed += $pick.Id.ToLower()
-                if ($slot.Role) { $roles[$slot.Role] = $pick.Id }
-                $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = $pick.Id; Status = 'installed' }
-            } else {
-                Err "$($pick.Id) did not show up after install"
-                $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = $pick.Id; Status = 'FAILED: not verified' }
-            }
-        } catch {
-            Err "$($pick.Id): $($_.Exception.Message)"
-            $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = $pick.Id; Status = 'FAILED' }
+    # 3. Check each one by its folder (no extra editor process); what is missing gets its own tries
+    foreach ($q in $queue) {
+        $status = 'installed'
+        if (-not (Test-ExtensionInstalled $ed.ExtDir $q.Id)) {
+            Info "$($q.Slot.Name): trying $($q.Id) again on its own..."
+            try {
+                Invoke-WithRetry {
+                    $out = & $ed.Cli --install-extension $q.Id --force 2>&1 | Out-String
+                    if ($LASTEXITCODE -ne 0) { throw $out.Trim() }
+                } "Install $($q.Id)" $ed.Host | Out-Null
+                if (Test-ExtensionInstalled $ed.ExtDir $q.Id) { Ok $q.Id } else { Err "$($q.Id) did not show up after install"; $status = 'FAILED: not verified' }
+            } catch { Err "$($q.Id): $($_.Exception.Message)"; $status = 'FAILED' }
         }
+        if ($status -eq 'installed') { $installed += $q.Id.ToLower(); if ($q.Slot.Role) { $roles[$q.Slot.Role] = $q.Id } }
+        $summary += [pscustomobject]@{ Editor = $ed.Label; Extension = $q.Id; Status = $status }
     }
 
     if ($SkipSettings) { continue }

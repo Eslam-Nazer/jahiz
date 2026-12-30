@@ -39,7 +39,7 @@ param(
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.5.2'
+$ScriptVersion = '0.6.0'
 if ($Version) { Write-Output "jahiz $ScriptVersion"; return }
 
 $ErrorActionPreference = 'Stop'
@@ -63,6 +63,7 @@ function Get-Tools {
     $dir  = Join-Path $env:TEMP "jahiz-$tag"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     Say "Downloading the tools from release $tag ..."
+    $ProgressPreference = 'SilentlyContinue'   # the progress bar slows downloads down in PowerShell 5.1
     $files = @('SHA256SUMS.txt', 'jahiz-env.ps1', 'jahiz-editor.ps1')
     foreach ($f in $files) {
         $ok = $false

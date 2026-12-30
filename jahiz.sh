@@ -15,7 +15,7 @@
 # Everything is inside functions and "main" is the last line, so a download that is cut off runs nothing.
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-JAHIZ_VERSION='0.5.2'
+JAHIZ_VERSION='0.6.0'
 
 usage() {
     cat <<'EOF'
