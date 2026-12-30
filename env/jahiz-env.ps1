@@ -1099,13 +1099,24 @@ function Invoke-DryRun {
     Step 'Dry run: downloads (no winget package)'
     $urls = @($dryTools | Where-Object { $_.Direct } | ForEach-Object { @{ Name = $_.Name; Url = $_.Direct.Url } })
     if (Test-Wanted 'fonts') { $urls += @($Fonts | ForEach-Object { @{ Name = $_.Name; Url = $_.Url } }) }
-    if (Test-Wanted 'terminal') { $urls += @($TerminalModules | ForEach-Object { @{ Name = $_; Url = "https://www.powershellgallery.com/api/v2/package/$_" } }) }
     foreach ($t in $urls) {
         $url = $t.Url
         try {
             $null = Invoke-WithRetry { Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop } "Check $url" ([uri]$url).Host
             Ok ("{0,-28} {1}" -f $t.Name, $url)
         } catch { Err ("{0,-28} {1} not reachable" -f $t.Name, $url); $bad++ }
+    }
+
+    if (Test-Wanted 'terminal') {
+        Step 'Dry run: PowerShell Gallery modules'
+        foreach ($m in $TerminalModules) {
+            try {
+                # The feed is empty when the module does not exist
+                $feed = @(Invoke-WithRetry { Invoke-RestMethod -Uri "https://www.powershellgallery.com/api/v2/FindPackagesById()?id='$m'" -TimeoutSec 30 -ErrorAction Stop } "PowerShell Gallery lookup $m" 'www.powershellgallery.com')
+                if (@($feed | Where-Object { $_ }).Count) { Ok ("{0,-28} PowerShell Gallery" -f $m) }
+                else { Err ("{0,-28} not found on the PowerShell Gallery" -f $m); $bad++ }
+            } catch { $script:DryUnknown++; Warn ("{0,-28} could not be checked" -f $m) }
+        }
     }
 
     Step 'Dry run: npm packages'
