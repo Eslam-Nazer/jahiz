@@ -63,6 +63,20 @@ Docs: [How this repo is organized](docs/architecture.md) | [Env usage](docs/env/
 
 ---
 
+## Linux and macOS
+
+One file, [`jahiz.sh`](jahiz.sh), with the same questions and the same result as on Windows:
+
+```bash
+bash -c "$(curl -fsSL https://github.com/Eslam-Nazer/jahiz/releases/latest/download/jahiz.sh)"
+```
+
+Ubuntu, Debian, Fedora, Arch (and systems based on them) and macOS. Or download that one file and run `bash jahiz.sh`;
+`bash jahiz.sh --dry-run` only checks that everything is available.
+Full details: [docs/unix/usage.md](docs/unix/usage.md).
+
+---
+
 ## Env tool (`env/`)
 
 Checks Herd / Laragon / PHP, Composer, Git, Node.js, NestJS CLI and Docker Desktop, and installs what is missing
