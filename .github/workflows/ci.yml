@@ -165,3 +165,26 @@ jobs:
           Get-ChildItem "$env:ProgramFiles\Herd", "$env:LOCALAPPDATA\Programs\Herd", "$env:USERPROFILE\.config\herd\bin" -ErrorAction SilentlyContinue | Select-Object FullName | Out-String | Write-Host
           if (-not (Test-Path "$env:ProgramFiles\Herd\Herd.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Herd\Herd.exe")) { exit 1 }
           exit 0
+
+  diag2:
+    # Temporary: removed before merging
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - shell: powershell
+        run: |
+          pwsh -NoProfile -Command 'pwsh -v; Get-Module -ListAvailable Microsoft.PowerShell.PSResourceGet; Get-PSResourceRepository | ft Name,Uri,Trusted,Priority'
+          winget install --id Microsoft.PowerShell --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Select-Object -Last 3
+          $new = "$env:LOCALAPPDATA\Microsoft\WindowsApps\pwsh.exe"; Test-Path $new
+          Get-ChildItem $env:LOCALAPPDATA\PSResourceGet -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          Remove-Item $env:LOCALAPPDATA\PSResourceGet -Recurse -Force -ErrorAction SilentlyContinue
+          & $new -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); Get-Module -ListAvailable Microsoft.PowerShell.PSResourceGet, PowerShellGet; Get-PSResourceRepository | ft Name,Uri,Trusted,Priority,ApiVersion'
+          foreach ($c in 'Install-PSResource CompletionPredictor -Scope CurrentUser -TrustRepository -Quiet',
+                         '$ErrorActionPreference = [string][char]83 + [char]116 + [char]111 + [char]112; Install-PSResource CompletionPredictor -Scope CurrentUser -TrustRepository -Quiet -Reinstall',
+                         '$ErrorActionPreference = [string][char]83 + [char]116 + [char]111 + [char]112; Install-PSResource CompletionPredictor -Scope CurrentUser -TrustRepository -Quiet -Reinstall -Repository PSGallery',
+                         '$ErrorActionPreference = [string][char]83 + [char]116 + [char]111 + [char]112; Install-PSResource posh-git -Scope CurrentUser -TrustRepository -Quiet -Repository PSGallery') {
+            Write-Host "== $c"
+            & $new -NoProfile -Command "$c; Get-Module -ListAvailable CompletionPredictor, posh-git | Select-Object Name, Version, Path"
+            Write-Host "exit $LASTEXITCODE"
+          }
+          exit 0
