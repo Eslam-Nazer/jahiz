@@ -2,6 +2,8 @@
 rem Runs jahiz-editor.ps1. If it is not next to this file (only the .bat was downloaded, or it was
 rem opened from inside a zip), it is downloaded from the latest release and checked first.
 setlocal
+rem Started from a PowerShell 7 terminal, Windows PowerShell would inherit the wrong module folders
+set "PSModulePath="
 set "NAME=jahiz-editor.ps1"
 set "PS1=%~dp0%NAME%"
 if exist "%PS1%" goto run
