@@ -49,6 +49,7 @@ Other ways:
 - **Zip:** download `jahiz-env-vX.Y.Z.zip` / `jahiz-editor-vX.Y.Z.zip` from the
   [latest release](https://github.com/Eslam-Nazer/jahiz/releases/latest), unzip, double-click the `.bat`.
 - **Clone:** `git clone https://github.com/Eslam-Nazer/jahiz` then double-click `jahiz.bat`.
+- **Double-click only:** download [`jahiz.bat`](https://github.com/Eslam-Nazer/jahiz/releases/latest/download/jahiz.bat) and run it; it fetches the rest.
 - **One tool only:** `releases/latest/download/jahiz-env.ps1` or `.../jahiz-editor.ps1`.
 
 Check a download yourself:

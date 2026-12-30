@@ -13,6 +13,9 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 - `env/`: terminal setup for PowerShell 7, pick one: suggestions + autocomplete, the same with Oh My Posh, or leave it as it is (`-Terminal suggestions|ohmyposh|none`)
 - `-Only` for `jahiz.ps1` and `env/`: check or install just what you name, e.g. `-Only git,powershell,fonts`
 
+### Fixed
+- The `.bat` files work when downloaded on their own or opened from inside a zip: a missing script is downloaded from the latest release and checked against `SHA256SUMS.txt` (before: "The argument ... to the -File parameter does not exist")
+
 ## [0.4.0] - 2026-11-24
 
 ### Changed

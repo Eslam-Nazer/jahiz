@@ -88,6 +88,20 @@ jobs:
           ./editor/jahiz-editor.ps1 -DryRun -Target both -Yes -SkipEnvCheck
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      - name: .bat files (next to their script, and downloaded alone)
+        shell: pwsh
+        run: |
+          foreach ($bat in 'jahiz.bat', 'env/jahiz-env.bat', 'editor/jahiz-editor.bat') {
+            $name = [IO.Path]::GetFileNameWithoutExtension($bat)
+            $alone = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "alone $name")
+            Copy-Item $bat $alone
+            foreach ($f in (Resolve-Path $bat).Path, (Join-Path $alone "$name.bat")) {
+              $out = '' | cmd /c $f -Version | Out-String
+              Write-Host "$f`n$out"
+              if ($LASTEXITCODE -ne 0 -or $out -notmatch "$name \d+\.\d+\.\d+") { Write-Host "::error::$f failed"; exit 1 }
+            }
+          }
+
       - name: jahiz -Only fonts (PowerShell 7; really installs, the machine is thrown away)
         shell: pwsh
         run: |
