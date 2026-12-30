@@ -15,6 +15,10 @@
   Otherwise every tool comes from its official publisher through winget.
     NestJS CLI       npm install -g @nestjs/cli
     Docker Desktop   optional
+    PowerShell 7     optional (installs next to the built-in Windows PowerShell; run it with 'pwsh')
+    Fonts            optional, pick any: JetBrains Mono, JetBrainsMono Nerd Font (this Windows user only, no admin)
+    Terminal         optional, pick one for PowerShell 7: suggestions + autocomplete, the same plus Oh My Posh,
+                     or leave it as it is
     Editors          optional, pick any: PhpStorm, VS Code, Cursor (checked first; only missing ones are offered)
     Databases        optional, pick any: PostgreSQL, MySQL, MariaDB, Redis (Memurai), MongoDB
                      native official installers (their own setup window asks for the admin password);
@@ -29,11 +33,15 @@
     -DryRun      check that every package id in the catalogue still exists (winget, or the winget-pkgs
                  repository when winget is not available) and the npm packages; installs nothing.
                  Exit code 0 = all available, 2 = something is missing, 3 = some lookups could not be checked
-    -Yes         accept every default (installs everything missing except optional tools: Docker, editors, databases, GUI clients; Herd for PHP)
+    -Only        check / install just these and nothing else, e.g. -Only git,powershell,fonts
+                 (composer, git, node, nest, docker, powershell, fonts, terminal). With -Yes it installs them without asking.
+    -Terminal    answer the terminal question: suggestions | ohmyposh | none (none = leave it as it is)
+    -Yes         accept every default (installs everything missing except optional tools: Docker, PowerShell 7, fonts, terminal, editors, databases, GUI clients; Herd for PHP)
     -MaxRetries  retries per network step (default 4)
     -Version     print the version and exit
 
   Exit code: 0 when PHP and Node.js are available at the end, 1 otherwise.
+             With -Only: 0 when everything chosen is installed, 1 otherwise.
   Other tools (e.g. editor/jahiz-editor.ps1) call this script and read the exit code.
 #>
 [CmdletBinding()]
@@ -42,11 +50,13 @@ param(
     [switch]$Yes,
     [int]$MaxRetries = 4,
     [switch]$DryRun,
+    [string[]]$Only,
+    [ValidateSet('', 'suggestions', 'ohmyposh', 'none')][string]$Terminal = '',
     [switch]$Version
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.4.0'
+$ScriptVersion = '0.5.0'
 if ($Version) { Write-Output "jahiz-env $ScriptVersion"; return }
 
 $ErrorActionPreference = 'Continue'
@@ -210,6 +220,14 @@ function Find-Laragon {
     return [pscustomobject]@{ Version = $v; Path = $exe; PhpBin = $(if ($php) { $php.FullName } else { $null }) }
 }
 
+function Find-Pwsh {
+    # PowerShell 7. A fresh install is not on this session's PATH yet, so look in its usual folders too.
+    $c = Get-Command pwsh -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c) { return $c.Source }
+    return @("$env:ProgramFiles\PowerShell\7\pwsh.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\pwsh.exe") |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+
 # ---------------------------------------------------------------------------
 # Catalogue. Edit here to add a tool (see docs/env/usage.md).
 #   Detect   scriptblock returning an object with Version/Path, or $null
@@ -239,7 +257,23 @@ $Tools = @(
        Optional = $true
        Warning = 'Heavy: ~1 GB download, needs WSL 2 and uses RAM while running. Free for personal use and small companies; larger companies need a paid Docker subscription.'
        Note = 'Docker Desktop needs WSL 2 / virtualization. Restart Windows, then open Docker Desktop once.' }
+    @{ Key = 'powershell'; Name = 'PowerShell 7';     Detect = { $p = Find-Pwsh; if ($p) { Get-CmdVersion $p } }; Winget = @('Microsoft.PowerShell'); Url = 'https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows'
+       Optional = $true
+       Note = "PowerShell 7 is installed next to the built-in Windows PowerShell. Start it with 'pwsh'." }
 )
+
+# -Only git,powershell,fonts ("powershell -File" passes the list as one string, so split it here)
+$OnlyKeys = @()
+if ($PSBoundParameters.ContainsKey('Only')) {
+    $valid = @($Tools | Where-Object { -not $_.Bundled } | ForEach-Object { $_.Key }) + 'fonts', 'terminal'
+    $OnlyKeys = @($Only | ForEach-Object { "$_" -split '[,\s]+' } | Where-Object { $_ } | ForEach-Object { $_.ToLower() } | Select-Object -Unique)
+    $unknown = @($OnlyKeys | Where-Object { $_ -notin $valid })
+    if ($unknown.Count -or -not $OnlyKeys.Count) {
+        Err "-Only: unknown name '$($unknown -join ', ')'. Use one or more of: $($valid -join ', ')"
+        exit 1
+    }
+}
+function Test-Wanted([string]$Key) { return (-not $OnlyKeys.Count -or $Key -in $OnlyKeys) }
 
 # ---------------------------------------------------------------------------
 # winget
@@ -570,6 +604,287 @@ function Invoke-EditorStep {
 
 
 # ---------------------------------------------------------------------------
+# Fonts. Installed for this Windows user only (no admin, no winget). Edit here to add one.
+#   Url + Sha256  official zip; the checksum must match (change both together)
+#   Files         which files in the zip to install; <style> after the last '-' names the variant
+#   Family        name used in the Windows font list, and the name to use in settings
+#   Default       installed by -Only fonts -Yes
+# ---------------------------------------------------------------------------
+$Fonts = @(
+    @{ Key = 'jetbrains-mono'; Name = 'JetBrains Mono 2.304'; Family = 'JetBrains Mono'; Default = $true
+       About  = 'for the editor'
+       Url    = 'https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip'
+       Sha256 = '6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf'
+       Files  = 'fonts/ttf/JetBrainsMono-*.ttf' }
+    @{ Key = 'jetbrains-nerd'; Name = 'JetBrainsMono Nerd Font 3.5.1'; Family = 'JetBrainsMono Nerd Font'
+       About  = 'with icons, for Oh My Posh; 128 MB download'
+       Url    = 'https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.zip'
+       Sha256 = 'fab782a66f7d3019da64f6572db9fc5d3a4bcb19f9fa13e2d8a62e3693d6396e'
+       Files  = 'JetBrainsMonoNerdFont-*.ttf' }
+)
+
+function Find-Font($font) {
+    # Installed for this user or for everyone, and the file is still there. Returns the file path or $null.
+    # Other installers register Nerd Fonts under the short family name ("JetBrainsMono NF").
+    $family = [regex]::Escape($font.Family) -replace 'Nerd\\ Font$', '(Nerd\ Font|NF)'
+    foreach ($hive in 'HKCU:', 'HKLM:') {
+        $key = Get-ItemProperty -Path "$hive\Software\Microsoft\Windows NT\CurrentVersion\Fonts" -ErrorAction SilentlyContinue
+        if (-not $key) { continue }
+        foreach ($p in $key.PSObject.Properties) {
+            if ($p.Name -notmatch "^$family( Regular)?( \(TrueType\))?$") { continue }
+            $file = [string]$p.Value
+            if (-not [IO.Path]::IsPathRooted($file)) { $file = [IO.Path]::Combine($env:windir, 'Fonts', $file) }
+            if (Test-Path -LiteralPath $file) { return $file }
+        }
+    }
+    return $null
+}
+
+function Install-Font($font) {
+    $zip = Join-Path $env:TEMP "jahiz-$($font.Key).zip"
+    Info "Downloading $($font.Name): $($font.Url)"
+    $ProgressPreference = 'SilentlyContinue'   # the progress bar makes big downloads very slow in PowerShell 5.1
+    Invoke-WithRetry { Invoke-WebRequest -Uri $font.Url -OutFile $zip -UseBasicParsing -TimeoutSec 1800 -ErrorAction Stop } "Download $($font.Name)" 'github.com'
+    try {
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash -ne $font.Sha256) {
+            Err "The $($font.Name) download does not match its expected checksum; not installing it."
+            return $false
+        }
+        $dir = [IO.Path]::Combine($env:LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts')
+        $reg = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+        New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null
+        if (-not (Test-Path $reg)) { New-Item -Path $reg -Force -ErrorAction Stop | Out-Null }
+        $files = @()
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            # Regular goes last: it is what detection looks for, so a run that stops halfway is repeated next time
+            $entries = @($archive.Entries | Where-Object { $_.FullName -like $font.Files } | Sort-Object { $_.Name -like '*-Regular.ttf' })
+            if (-not $entries.Count) { throw 'no font files in the download' }
+            foreach ($e in $entries) {
+                $dest = Join-Path $dir $e.Name
+                # Same file already there (maybe in use by an open app): keep it
+                if (-not ((Test-Path -LiteralPath $dest) -and (Get-Item -LiteralPath $dest).Length -eq $e.Length)) {
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true)
+                }
+                $style = ($e.Name -replace '^.*-|\.ttf$', '') -creplace '(?<=[a-z])(?=[A-Z])', ' '
+                New-ItemProperty -Path $reg -Name "$($font.Family) $style (TrueType)" -Value $dest -PropertyType String -Force -ErrorAction Stop | Out-Null
+                $files += $dest
+            }
+        } finally { $archive.Dispose() }
+        Info "$($files.Count) font styles installed for this user"
+        # Make the font usable now; without this it appears after the next sign-in
+        try {
+            if (-not ('Jahiz.Fonts' -as [type])) {
+                Add-Type -Namespace Jahiz -Name Fonts -ErrorAction Stop -MemberDefinition @'
+[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern int AddFontResourceW(string file);
+[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+'@
+            }
+            foreach ($f in $files) { $null = [Jahiz.Fonts]::AddFontResourceW($f) }
+            $r = [IntPtr]::Zero
+            # HWND_BROADCAST, WM_FONTCHANGE, SMTO_ABORTIFHUNG
+            $null = [Jahiz.Fonts]::SendMessageTimeoutW([IntPtr]0xffff, 0x1D, [IntPtr]::Zero, [IntPtr]::Zero, 2, 1000, [ref]$r)
+        } catch { Warn 'The font will appear after you sign out and in again.' }
+        return $true
+    } finally { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
+}
+
+function Add-Font($font) {
+    # Install one font and report it. Returns $true when it is installed.
+    try {
+        if ((Install-Font $font) -and (Find-Font $font)) {
+            Ok "$($font.Name) installed"
+            Add-Result $font.Name 'installed' 'this user'
+            Info "To use it: VS Code / Cursor setting editor.fontFamily = '$($font.Family)'; PhpStorm: Settings > Editor > Font. Restart open apps first."
+            return $true
+        }
+    } catch { Err "$($font.Name): $($_.Exception.Message)" }
+    Add-Result $font.Name 'FAILED' $font.Url
+    return $false
+}
+
+function Invoke-FontStep {
+    Step 'Fonts (optional)'
+    $have = @(); $labels = @()
+    foreach ($f in $Fonts) {
+        $file = Find-Font $f
+        $have += [bool]$file; $labels += "$($f.Name)  ($($f.About))"
+        if ($file) { Ok "$($f.Name)  ($file)"; Add-Result $f.Name 'present' '' }
+    }
+    if (-not ($have -contains $false)) { return }
+    if ($CheckOnly) {
+        for ($i = 0; $i -lt $Fonts.Count; $i++) {
+            if ($have[$i]) { continue }
+            Info "$($Fonts[$i].Name) not found."
+            Add-Result $Fonts[$i].Name $(if ($Fonts[$i].Default) { 'MISSING' } else { 'not installed' }) $Fonts[$i].Url
+        }
+        return
+    }
+    if ($Yes) {
+        # Fonts are optional: -Yes alone installs none, -Only fonts -Yes installs the default ones
+        $picked = @(if ($OnlyKeys.Count) { 0..($Fonts.Count - 1) | Where-Object { $Fonts[$_].Default -and -not $have[$_] } })
+    } else { $picked = @(Ask-MultiChoice 'Install fonts? (pick any or none)' $labels $have) }
+    foreach ($i in $picked) { $null = Add-Font $Fonts[$i] }
+}
+
+
+# ---------------------------------------------------------------------------
+# Terminal: suggestions + autocomplete for PowerShell 7, with or without the Oh My Posh prompt.
+# Everything goes in one marked block in the PowerShell 7 profile; the rest of the profile is kept.
+# ---------------------------------------------------------------------------
+$OhMyPosh = @{ Name = 'Oh My Posh'; Winget = @('JanDeDobbeleer.OhMyPosh'); Url = 'https://ohmyposh.dev/docs/installation/windows' }
+# From the PowerShell Gallery. PSReadLine itself comes with PowerShell 7.
+$TerminalModules = @('CompletionPredictor', 'posh-git')
+
+$TerminalBlock = @'
+# >>> jahiz: terminal (__MODE__) >>>
+# Written by jahiz. Changes inside this block are replaced on the next run; delete the block to undo it.
+if ($Host.Name -in 'ConsoleHost', 'Visual Studio Code Host' -and -not [Console]::IsOutputRedirected) {
+    # Suggestions while typing (F2 switches between the list and inline text)
+    try {
+        Import-Module CompletionPredictor -ErrorAction SilentlyContinue
+        Set-PSReadLineOption -PredictionSource HistoryAndPlugin -PredictionViewStyle ListView
+    } catch { }   # a terminal without support for suggestions
+    Set-PSReadLineOption -HistoryNoDuplicates -BellStyle None -HistorySearchCursorMovesToEnd
+    # Tab opens a menu; up / down search the history for what is already typed
+    Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
+    Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward
+    Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward
+    # Git: branch in the prompt, Tab completes branches and commands
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        Import-Module posh-git -ErrorAction SilentlyContinue
+        if (Get-Module posh-git) { $GitPromptSettings.DefaultPromptAbbreviateHomeDirectory = $true }
+    }
+__PROMPT__}
+# <<< jahiz: terminal <<<
+'@
+$OhMyPoshLines = @'
+    # Oh My Posh draws the prompt. Other themes: oh-my-posh init pwsh --config <theme name>
+    if (Get-Command oh-my-posh -ErrorAction SilentlyContinue) { oh-my-posh init pwsh | Invoke-Expression }
+
+'@
+# This tool's block, or the one written by the older setup-psreadline.ps1 (replaced, so nothing loads twice)
+$TerminalBlockPattern = '(?s)# >>> jahiz: terminal \((?<mode>\w+)\) >>>.*?# <<< jahiz: terminal <<<|# >>> dev-setup: psreadline >>>.*?# <<< dev-setup: psreadline <<<'
+
+function Invoke-Pwsh([string]$Script) {
+    # -EncodedCommand: Windows PowerShell 5.1 drops quotes when it passes a script as an argument
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ProgressPreference = 'SilentlyContinue'; if (`$PSStyle) { `$PSStyle.OutputRendering = 'PlainText' }`n$Script"))
+    $out = & (Find-Pwsh) -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand $enc 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) { throw (@($out) -join ' ') }
+    return $out
+}
+
+function Read-TextFile([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { return [IO.File]::ReadAllText($Path) }
+    return ''
+}
+
+function Get-TerminalMode([string]$ProfilePath) {
+    if ((Read-TextFile $ProfilePath) -match $TerminalBlockPattern) { if ($Matches['mode']) { return $Matches['mode'] } else { return 'suggestions' } }
+    return $null
+}
+
+function Set-TerminalProfile([string]$ProfilePath, [string]$Mode) {
+    $prompt = if ($Mode -eq 'ohmyposh') { $OhMyPoshLines } else { '' }
+    $block = $TerminalBlock.Replace('__MODE__', $Mode).Replace('__PROMPT__', $prompt) -replace "`r?`n", "`r`n"
+    $old = Read-TextFile $ProfilePath
+    if ($old -match $TerminalBlockPattern) {
+        $new = [regex]::Replace($old, $TerminalBlockPattern, [Text.RegularExpressions.MatchEvaluator]{ param($m) $block })
+    } else {
+        $new = $(if ($old.Trim()) { $old.TrimEnd() + "`r`n`r`n" } else { '' }) + $block + "`r`n"
+    }
+    if ($new -ceq $old) { return }
+    New-Item -ItemType Directory -Force -Path (Split-Path $ProfilePath) -ErrorAction Stop | Out-Null
+    if ($old) {
+        $backup = "$ProfilePath.bak-{0:yyyyMMdd-HHmmss}" -f (Get-Date)
+        Copy-Item -LiteralPath $ProfilePath -Destination $backup -Force -ErrorAction Stop
+        Info "Backup of your profile: $backup"
+        Get-ChildItem (Split-Path $ProfilePath) -Filter "$(Split-Path $ProfilePath -Leaf).bak-*" | Sort-Object Name -Descending |
+            Select-Object -Skip 5 | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+    [IO.File]::WriteAllText($ProfilePath, $new, (New-Object Text.UTF8Encoding $false))
+}
+
+function Install-TerminalSetup([string]$Mode) {
+    # Returns $true when the terminal is set up. The profile is written last, only if everything it needs is there.
+    if (-not (Find-Pwsh)) {
+        Info 'This needs PowerShell 7, which is not installed.'
+        if (-not (Install-Tool ($Tools | Where-Object { $_.Key -eq 'powershell' }))) { return $false }
+        Update-SessionPath
+        if (-not (Find-Pwsh)) { Warn 'PowerShell 7 is installed but not visible yet. Open a new terminal and run this again.'; return $false }
+        Ok 'PowerShell 7 installed'; Add-Result 'PowerShell 7' 'installed' ''
+    }
+    if ($Mode -eq 'ohmyposh') {
+        if (Get-Command oh-my-posh -ErrorAction SilentlyContinue) { Ok 'Oh My Posh is already installed' }
+        else {
+            if (-not (Install-Tool $OhMyPosh)) { return $false }
+            Update-SessionPath
+            Ok 'Oh My Posh installed'
+        }
+    }
+    foreach ($m in $TerminalModules) {
+        Info "PowerShell module: $m"
+        Invoke-WithRetry {
+            $null = Invoke-Pwsh @"
+`$ErrorActionPreference = 'Stop'
+if (Get-Module -ListAvailable $m) { exit 0 }
+if (Get-Command Install-PSResource -ErrorAction SilentlyContinue) { Install-PSResource $m -Scope CurrentUser -TrustRepository -Quiet }
+else { Install-Module $m -Scope CurrentUser -Force -AllowClobber }
+if (-not (Get-Module -ListAvailable $m)) { throw 'not found after installing' }
+"@
+        } "Install $m" 'www.powershellgallery.com'
+    }
+    # Policies that would stop the profile from loading (this process runs with Bypass, so skip that scope)
+    $policy = @(Invoke-Pwsh "foreach (`$s in 'MachinePolicy','UserPolicy','CurrentUser','LocalMachine') { `$p = Get-ExecutionPolicy -Scope `$s; if (`$p -ne 'Undefined') { `"`$p`"; break } }")[-1]
+    Set-TerminalProfile (Get-PwshProfile) $Mode
+    if ($policy -in 'Restricted', 'AllSigned') { Warn "The execution policy of PowerShell 7 is $policy, so the profile will not load. To allow it, run in pwsh: Set-ExecutionPolicy RemoteSigned -Scope CurrentUser" }
+    if ($Mode -eq 'ohmyposh') {
+        $nerd = $Fonts | Where-Object { $_.Key -eq 'jetbrains-nerd' }
+        if (-not (Find-Font $nerd) -and (Ask-YesNo "Oh My Posh needs a font with icons. Install $($nerd.Name) (128 MB download)?" $true)) { $null = Add-Font $nerd }
+        Warn "Set the terminal font to '$($nerd.Family)', or the icons show as boxes. Windows Terminal: Settings > Defaults > Appearance > Font face. VS Code / Cursor: terminal.integrated.fontFamily."
+    }
+    return $true
+}
+
+function Get-PwshProfile { return @(Invoke-Pwsh '$PROFILE.CurrentUserAllHosts')[-1] }
+
+function Invoke-TerminalStep {
+    Step 'Terminal (optional)'
+    $names = @{ suggestions = 'suggestions + autocomplete'; ohmyposh = 'suggestions + autocomplete + Oh My Posh' }
+    $mode = $null
+    if (Find-Pwsh) { try { $mode = Get-TerminalMode (Get-PwshProfile) } catch { Warn "Could not read the PowerShell 7 profile: $($_.Exception.Message)" } }
+    if ($mode) { Ok "PowerShell 7 is set up with $($names[$mode])" } else { Info 'PowerShell 7 has no terminal setup from jahiz.' }
+
+    $pick = $Terminal
+    if ($CheckOnly) { $pick = 'none' }
+    elseif (-not $pick) {
+        # Changes the profile, so the default is to leave it alone (unless the terminal was asked for with -Only)
+        $default = if ($OnlyKeys.Count -and -not $mode) { 1 } else { 3 }
+        $c = Ask-Choice 'Set up the terminal (PowerShell 7)?' @(
+            'Suggestions + autocomplete   (suggestions while typing, Tab menu, git branch in the prompt)',
+            'The same + Oh My Posh        (styled prompt; needs a font with icons)',
+            'Leave it as it is') $default
+        $pick = @('suggestions', 'ohmyposh', 'none')[$c - 1]
+    }
+    if ($pick -eq 'none') {
+        if ($mode) { Add-Result 'Terminal' 'present' $names[$mode] }
+        else { Add-Result 'Terminal' $(if ($CheckOnly) { 'not set up' } else { 'skipped' }) 'left as it is' }
+        return
+    }
+    try {
+        if (Install-TerminalSetup $pick) {
+            Ok "Terminal set up with $($names[$pick])"
+            Add-Result 'Terminal' 'installed' $names[$pick]
+            Info "Open a new PowerShell 7 window (pwsh) to see it. To make it the default: Windows Terminal > Settings > Startup > Default profile > PowerShell."
+            return
+        }
+    } catch { Err "Terminal: $($_.Exception.Message)" }
+    Add-Result 'Terminal' 'FAILED' 'the profile was not changed'
+}
+
+
+# ---------------------------------------------------------------------------
 # Databases (native, official installers). Edit here to add one.
 #   Lines + IdFormat  one winget package per major version (like PostgreSQL.PostgreSQL.17)
 #   Winget            package ids, tried in order
@@ -744,13 +1059,17 @@ function Invoke-DryRun {
     Step ("Dry run: package ids ({0})" -f $(if ($HasWinget) { 'winget' } else { 'winget-pkgs repository' }))
     $bad = 0
     $slots = @()
-    foreach ($e in $PhpEnvs)     { $slots += @{ Name = $e.Name; Ids = $e.Winget } }
-    foreach ($t in $Tools)       { if ($t.Winget) { $slots += @{ Name = $t.Name; Ids = $t.Winget } } }
-    foreach ($a in $EditorApps)  { $slots += @{ Name = $a.Name; Ids = $a.Winget } }
-    foreach ($d in $Databases)   { if ($d.Winget) { $slots += @{ Name = $d.Name; Ids = $d.Winget } } }
-    foreach ($c in $DbClients)   { $slots += @{ Name = ($c.Name -split '\s{2,}')[0]; Ids = $c.Winget } }
-    $slots += @{ Name = 'Official PHP'; Ids = @($OfficialPhpLines | ForEach-Object { "PHP.PHP.$_" }); AllLines = $true }
-    foreach ($d in $Databases)   { if ($d.Lines) { $slots += @{ Name = $d.Name; Ids = @($d.Lines | ForEach-Object { $d.IdFormat -f $_ }); AllLines = $true } } }
+    $dryTools = @($Tools | Where-Object { -not $OnlyKeys.Count -or $_.Key -in $OnlyKeys })
+    foreach ($t in $dryTools)    { if ($t.Winget) { $slots += @{ Name = $t.Name; Ids = $t.Winget } } }
+    if (Test-Wanted 'terminal')  { $slots += @{ Name = $OhMyPosh.Name; Ids = $OhMyPosh.Winget } }
+    if (-not $OnlyKeys.Count) {
+        foreach ($e in $PhpEnvs)     { $slots += @{ Name = $e.Name; Ids = $e.Winget } }
+        foreach ($a in $EditorApps)  { $slots += @{ Name = $a.Name; Ids = $a.Winget } }
+        foreach ($d in $Databases)   { if ($d.Winget) { $slots += @{ Name = $d.Name; Ids = $d.Winget } } }
+        foreach ($c in $DbClients)   { $slots += @{ Name = ($c.Name -split '\s{2,}')[0]; Ids = $c.Winget } }
+        $slots += @{ Name = 'Official PHP'; Ids = @($OfficialPhpLines | ForEach-Object { "PHP.PHP.$_" }); AllLines = $true }
+        foreach ($d in $Databases)   { if ($d.Lines) { $slots += @{ Name = $d.Name; Ids = @($d.Lines | ForEach-Object { $d.IdFormat -f $_ }); AllLines = $true } } }
+    }
 
     foreach ($slot in $slots) {
         if ($slot.AllLines) {
@@ -777,16 +1096,31 @@ function Invoke-DryRun {
         else { Warn ("{0,-28} could not be checked" -f $slot.Name) }
     }
 
-    Step 'Dry run: official installers (no winget package)'
-    foreach ($t in $Tools | Where-Object { $_.Direct }) {
+    Step 'Dry run: downloads (no winget package)'
+    $urls = @($dryTools | Where-Object { $_.Direct } | ForEach-Object { @{ Name = $_.Name; Url = $_.Direct.Url } })
+    if (Test-Wanted 'fonts') { $urls += @($Fonts | ForEach-Object { @{ Name = $_.Name; Url = $_.Url } }) }
+    foreach ($t in $urls) {
+        $url = $t.Url
         try {
-            $null = Invoke-WithRetry { Invoke-WebRequest -Uri $t.Direct.Url -Method Head -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop } "Check $($t.Direct.Url)" ([uri]$t.Direct.Url).Host
-            Ok ("{0,-28} {1}" -f $t.Name, $t.Direct.Url)
-        } catch { Err ("{0,-28} {1} not reachable" -f $t.Name, $t.Direct.Url); $bad++ }
+            $null = Invoke-WithRetry { Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop } "Check $url" ([uri]$url).Host
+            Ok ("{0,-28} {1}" -f $t.Name, $url)
+        } catch { Err ("{0,-28} {1} not reachable" -f $t.Name, $url); $bad++ }
+    }
+
+    if (Test-Wanted 'terminal') {
+        Step 'Dry run: PowerShell Gallery modules'
+        foreach ($m in $TerminalModules) {
+            try {
+                # The feed is empty when the module does not exist
+                $feed = @(Invoke-WithRetry { Invoke-RestMethod -Uri "https://www.powershellgallery.com/api/v2/FindPackagesById()?id='$m'" -TimeoutSec 30 -ErrorAction Stop } "PowerShell Gallery lookup $m" 'www.powershellgallery.com')
+                if (@($feed | Where-Object { $_ }).Count) { Ok ("{0,-28} PowerShell Gallery" -f $m) }
+                else { Err ("{0,-28} not found on the PowerShell Gallery" -f $m); $bad++ }
+            } catch { $script:DryUnknown++; Warn ("{0,-28} could not be checked" -f $m) }
+        }
     }
 
     Step 'Dry run: npm packages'
-    foreach ($t in $Tools | Where-Object { $_.Npm }) {
+    foreach ($t in $dryTools | Where-Object { $_.Npm }) {
         try {
             $info = Invoke-WithRetry { Invoke-RestMethod -Uri ("https://registry.npmjs.org/{0}/latest" -f ($t.Npm -replace '/', '%2f')) -TimeoutSec 30 -ErrorAction Stop } "npm lookup $($t.Npm)" 'registry.npmjs.org'
             if ($info.deprecated) { Err ("{0,-28} {1} is DEPRECATED: {2}" -f $t.Name, $t.Npm, $info.deprecated); $bad++ }
@@ -803,7 +1137,9 @@ function Invoke-DryRun {
 
 if ($DryRun) { Invoke-DryRun }
 
-if (-not $HasWinget -and -not $CheckOnly) {
+# Without winget only report, unless everything picked with -Only installs some other way
+$needWinget = -not $OnlyKeys.Count -or @($Tools | Where-Object { $_.Key -in $OnlyKeys -and $_.Winget }).Count
+if (-not $HasWinget -and -not $CheckOnly -and $needWinget) {
     Warn 'winget was not found. Install "App Installer" from the Microsoft Store to let this script install tools.'
     Warn 'Continuing in report-only mode.'
     $CheckOnly = $true
@@ -821,7 +1157,9 @@ if ($found.Count -gt 1) {
     $first = Get-CmdVersion php
     if ($first) { Warn "PHP that runs now: $($first.Path)" }
 }
-if ($found.Count -eq 0) {
+if ($OnlyKeys.Count) {
+    Info "Only: $($OnlyKeys -join ', ')"   # Herd / Laragon are detected (Node.js goes through Herd) but not offered
+} elseif ($found.Count -eq 0) {
     Warn 'Neither Herd nor Laragon is installed.'
     if ($CheckOnly) {
         Add-Result 'PHP environment' 'MISSING' 'Herd or Laragon'
@@ -870,13 +1208,15 @@ foreach ($r in $found.Values) {
     }
 }
 $UseHerd = [bool]$found['herd']
-if ($UseHerd) { Set-HerdPhpVersions }
+if ($OnlyKeys.Count) { }
+elseif ($UseHerd) { Set-HerdPhpVersions }
 elseif ($found['laragon']) { Info 'Laragon: add more PHP versions by unzipping them into laragon\bin\php (Menu > PHP > Version to switch).' }
 
 # --- Other tools -----------------------------------------------------------
 Step 'Tools'
 $state = @{}
 foreach ($t in $Tools) {
+    if ($OnlyKeys.Count -and $t.Key -notin $OnlyKeys) { continue }
     $r = & $t.Detect
     if ($r) {
         $state[$t.Key] = $true
@@ -896,6 +1236,8 @@ foreach ($t in $Tools) {
         Add-Result $t.Name 'MISSING' 'Herd / Laragon / official PHP'
         continue
     }
+    # With -Only the needed tool may not have been looked at yet
+    if ($t.Needs -and -not $state.ContainsKey($t.Needs)) { $state[$t.Needs] = [bool](& ($Tools | Where-Object { $_.Key -eq $t.Needs }).Detect) }
     if ($t.Needs -and -not $state[$t.Needs]) {
         Warn "$($t.Name) skipped: needs $($t.Needs) first."
         Add-Result $t.Name 'skipped' "needs $($t.Needs)"
@@ -908,7 +1250,8 @@ foreach ($t in $Tools) {
     }
     if ($t.Warning) { Warn $t.Warning }
     $q = if ($t.Optional) { "$($t.Name) is not installed. Install it? (optional)" } else { "$($t.Name) is not installed. Install it?" }
-    if (-not (Ask-YesNo $q (-not $t.Optional))) {
+    # Naming a tool in -Only is asking for it, so the default is Yes even when it is optional
+    if (-not (Ask-YesNo $q ($OnlyKeys.Count -gt 0 -or -not $t.Optional))) {
         Info "Skipped $($t.Name)."
         Add-Result $t.Name 'skipped' ''
         continue
@@ -937,11 +1280,17 @@ foreach ($t in $Tools) {
     }
 }
 
+# --- Fonts -----------------------------------------------------------------
+if (Test-Wanted 'fonts') { Invoke-FontStep }
+
+# --- Terminal --------------------------------------------------------------
+if (Test-Wanted 'terminal') { Invoke-TerminalStep }
+
 # --- Editors ---------------------------------------------------------------
-Invoke-EditorStep
+if (-not $OnlyKeys.Count) { Invoke-EditorStep }
 
 # --- Databases + GUI clients -------------------------------------------------
-Invoke-DatabaseStep
+if (-not $OnlyKeys.Count) { Invoke-DatabaseStep }
 
 # --- Summary ---------------------------------------------------------------
 Step 'Summary'
@@ -949,5 +1298,9 @@ $summary | Format-Table -AutoSize | Out-String -Width 200 | ForEach-Object { Log
 Log "Log file: $LogFile" 'DarkGray'
 Log 'Tip: open a new terminal so every new tool is on PATH.' 'Cyan'
 
+if ($OnlyKeys.Count) {
+    # 'not installed' = a font that is just another choice, not something missing
+    if (@($summary | Where-Object { $_.Status -notmatch '^(present|installed|not installed)' }).Count) { exit 1 } else { exit 0 }
+}
 $ready = [bool](Get-Command php -ErrorAction SilentlyContinue) -and [bool](Get-Command node -ErrorAction SilentlyContinue)
 if ($ready) { exit 0 } else { exit 1 }

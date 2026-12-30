@@ -13,6 +13,9 @@
   Options:
     -Yes          accept every default in both tools
     -DryRun       only check that every package / extension is still available; install nothing
+    -Only         install just these and skip the rest (and the editor tool), e.g. -Only git,powershell,fonts
+                  (composer, git, node, nest, docker, powershell, fonts, terminal)
+    -Terminal     suggestions | ohmyposh | none   (answers the terminal question of the env tool)
     -Target       cursor | code | both   (passed to the editor tool)
     -Source       phpstorm | vscode | recommended | author   (passed to the editor tool)
     -SkipEnv      run only the editor tool
@@ -23,6 +26,8 @@
 param(
     [switch]$Yes,
     [switch]$DryRun,
+    [string[]]$Only,
+    [ValidateSet('', 'suggestions', 'ohmyposh', 'none')][string]$Terminal = '',
     [ValidateSet('', 'cursor', 'code', 'both')][string]$Target = '',
     [ValidateSet('', 'phpstorm', 'vscode', 'recommended', 'author')][string]$Source = '',
     [switch]$SkipEnv,
@@ -31,7 +36,7 @@ param(
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.4.0'
+$ScriptVersion = '0.5.0'
 if ($Version) { Write-Output "jahiz $ScriptVersion"; return }
 
 $ErrorActionPreference = 'Stop'
@@ -78,6 +83,12 @@ function Get-Tools {
     return @{ Env = Join-Path $dir 'jahiz-env.ps1'; Editor = Join-Path $dir 'jahiz-editor.ps1' }
 }
 
+$useOnly = $PSBoundParameters.ContainsKey('Only')
+if ($useOnly) {
+    if ($SkipEnv) { throw '-Only picks tools from the env tool, so it cannot be used with -SkipEnv.' }
+    $SkipEditor = $true
+}
+
 $tools = Get-Tools
 $codes = @{}
 
@@ -86,6 +97,8 @@ if (-not $SkipEnv) {
     $envArgs = @{}
     if ($Yes)    { $envArgs.Yes = $true }
     if ($DryRun) { $envArgs.DryRun = $true }
+    if ($useOnly) { $envArgs.Only = $Only }
+    if ($Terminal) { $envArgs.Terminal = $Terminal }
     & $tools.Env @envArgs
     $codes.env = $LASTEXITCODE
     # pick up PATH changes made by installers
