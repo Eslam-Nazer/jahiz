@@ -105,7 +105,7 @@ jobs:
       - name: Questions first, and "no" installs nothing (Windows PowerShell 5.1)
         shell: powershell
         run: |
-          $out = '', 'n' | powershell -NoProfile -ExecutionPolicy Bypass -File .\jahiz.ps1 -Only nest | Out-String
+          $out = 'n' | powershell -NoProfile -ExecutionPolicy Bypass -File .\jahiz.ps1 -Only nest | Out-String
           Write-Host $out
           if ($LASTEXITCODE -ne 0 -or $out -notmatch 'Ready to install' -or $out -notmatch 'Nothing was installed' -or $out -match 'Installing ===') { exit 1 }
 
