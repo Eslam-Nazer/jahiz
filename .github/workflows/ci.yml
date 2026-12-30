@@ -150,3 +150,28 @@ jobs:
       - name: jahiz.ps1 -Version
         shell: pwsh
         run: ./jahiz.ps1 -Version
+
+  diag:
+    # Temporary: removed before merging
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - shell: pwsh
+        run: |
+          $ids = 'BeyondCode.Herd','LeNgocKhoa.Laragon','Git.Git','OpenJS.NodeJS.LTS','Docker.DockerDesktop','Microsoft.PowerShell','JetBrains.PhpStorm','Microsoft.VisualStudioCode','Anysphere.Cursor','JanDeDobbeleer.OhMyPosh','PHP.PHP.8.4','PostgreSQL.PostgreSQL.17','Oracle.MySQL','MariaDB.Server','Memurai.MemuraiDeveloper','MongoDB.Server','DBeaver.DBeaver.Community','HeidiSQL.HeidiSQL','PostgreSQL.pgAdmin','Oracle.MySQLWorkbench','MongoDB.Compass.Full','RedisInsight.RedisInsight'
+          foreach ($id in $ids) { Write-Host "== $id"; winget show --id $id --exact --source winget --accept-source-agreements | Select-String '^Version|Installer Type|Installer Url|Installer SHA256' | ForEach-Object { "$_" } }
+      - shell: pwsh
+        run: |
+          foreach ($u in 'https://herd.laravel.com/download/windows', 'https://getcomposer.org/Composer-Setup.exe') {
+            $f = Join-Path $env:RUNNER_TEMP 'setup.exe'
+            $r = Invoke-WebRequest $u -OutFile $f -PassThru
+            $s = Get-AuthenticodeSignature $f
+            Write-Host "== $u -> $($r.BaseResponse.RequestMessage.RequestUri)"
+            Write-Host "$($s.Status) | $($s.SignerCertificate.Subject) | $((Get-FileHash $f).Hash) | $((Get-Item $f).Length)"
+            (Get-Item $f).VersionInfo | Format-List ProductName, ProductVersion, CompanyName, FileDescription, Comments | Out-String | Write-Host
+            $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($f)); 'Nullsoft', 'Inno Setup' | ForEach-Object { "$_ : $($t.Contains($_))" }
+          }
+      - shell: pwsh
+        run: |
+          winget install --id BeyondCode.Herd --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          Write-Host "exit $LASTEXITCODE"; exit 0
