@@ -154,46 +154,36 @@ jobs:
   diag:
     # Temporary: removed before merging
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          (Get-Content env/jahiz-env.ps1 -Raw).Replace('$HerdWaitSeconds = 600', '$HerdWaitSeconds = 60') | Set-Content env/t.ps1 -Encoding ascii
-          powershell -NoProfile -ExecutionPolicy Bypass -File env\t.ps1 -Yes -Terminal none
-          Write-Host "exit $LASTEXITCODE"
-          Get-ChildItem "$env:ProgramFiles\Herd", "$env:LOCALAPPDATA\Programs\Herd", "$env:USERPROFILE\.config\herd\bin" -ErrorAction SilentlyContinue | Select-Object FullName | Out-String | Write-Host
-          if (-not (Test-Path "$env:ProgramFiles\Herd\Herd.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Herd\Herd.exe")) { exit 1 }
+          $ProgressPreference = 'SilentlyContinue'
+          Add-Type -TypeDefinition @"
+          using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public class W {
+            public delegate bool P(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, P p, IntPtr l);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+            static string T(IntPtr h){ var s=new StringBuilder(500); GetWindowText(h,s,500); var c=new StringBuilder(100); GetClassName(h,c,100); return c+": "+s; }
+            public static List<string> All(){ var r=new List<string>(); EnumWindows((h,l)=>{ if(IsWindowVisible(h)){ uint p; GetWindowThreadProcessId(h,out p); r.Add(p+" "+T(h)); EnumChildWindows(h,(c,m)=>{ r.Add("     "+T(c)); return true;},IntPtr.Zero);} return true;},IntPtr.Zero); return r; }
+          }
+          "@
+          $f = "$env:RUNNER_TEMP\herd.exe"
+          Invoke-WebRequest -UseBasicParsing https://herd.laravel.com/download/windows -OutFile $f
+          $before = (Get-Process).Id
+          $p = Start-Process $f -ArgumentList '/S' -PassThru; $null = $p.Handle
+          foreach ($n in 1..12) {
+            Start-Sleep 15
+            Write-Host "===== $($n * 15)s exited=$($p.HasExited) code=$($p.ExitCode)"
+            Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -notin $before } | ForEach-Object { "$($_.ProcessId) parent=$($_.ParentProcessId) $($_.Name) | $($_.CommandLine)" } | Out-Host
+            [W]::All() | Out-Host
+            if ($p.HasExited) { break }
+          }
+          Get-ChildItem "$env:ProgramFiles\Herd", "$env:LOCALAPPDATA\Programs\Herd", "$env:USERPROFILE\.config\herd", "$env:USERPROFILE\.config\herd\bin" -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -Auto | Out-String -Width 200 | Write-Host
+          Get-ChildItem $env:TEMP -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 25 FullName, Length | Format-Table -Auto | Out-String -Width 200 | Write-Host
           exit 0
-
-  diag2:
-    # Temporary: removed before merging
-    runs-on: windows-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - name: replace the runner's PowerShell with a clean 7.7.1
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -UseBasicParsing 'https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip' -OutFile "$env:RUNNER_TEMP\ps.zip"
-          Remove-Item "$env:ProgramFiles\PowerShell\7\*" -Recurse -Force
-          Expand-Archive "$env:RUNNER_TEMP\ps.zip" "$env:ProgramFiles\PowerShell\7" -Force
-          Remove-Item $env:LOCALAPPDATA\PSResourceGet, "$HOME\Documents\PowerShell" -Recurse -Force -ErrorAction SilentlyContinue
-          $ErrorActionPreference = 'Continue'
-          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); (Get-Module -ListAvailable Microsoft.PowerShell.PSResourceGet).Version; Get-PSResourceRepository | ft Name,Uri,Trusted,Priority; Get-Module -ListAvailable CompletionPredictor, posh-git'
-          Invoke-WebRequest -UseBasicParsing 'https://github.com/Eslam-Nazer/jahiz/releases/download/v0.5.0/jahiz-env.ps1' -OutFile "$env:RUNNER_TEMP\old.ps1"
-      - name: v0.5.0 (expected to fail like the report)
-        shell: powershell
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\old.ps1" -Only terminal -Terminal suggestions -Yes
-          Write-Host "old exit $LASTEXITCODE"
-          exit 0
-      - name: this branch
-        shell: powershell
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File env\jahiz-env.ps1 -Only terminal -Terminal suggestions -Yes
-          Write-Host "new exit $LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          pwsh -NoProfile -Command '$m = Get-Module -ListAvailable CompletionPredictor, posh-git; $m | Select-Object Name, Version, Path; if (@($m.Name | Select-Object -Unique).Count -ne 2) { exit 1 }'
-          if ($LASTEXITCODE -ne 0) { exit 1 }
