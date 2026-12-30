@@ -16,7 +16,7 @@ and stays light on your machine.
 | Tool | What it does |
 |---|---|
 | [`jahiz.ps1`](jahiz.ps1) | **One command**: runs `env`, then `editor` |
-| [`env/`](env/) | Checks and installs dev tools: Herd / Laragon / official PHP, Composer, Git, Node.js, NestJS CLI, Docker, editors (PhpStorm, VS Code, Cursor), databases (PostgreSQL, MySQL, MariaDB, Redis, MongoDB) and DB GUI clients |
+| [`env/`](env/) | Checks and installs dev tools: Herd / Laragon / official PHP, Composer, Git, Node.js, NestJS CLI, Docker, PowerShell 7, JetBrains Mono font, editors (PhpStorm, VS Code, Cursor), databases (PostgreSQL, MySQL, MariaDB, Redis, MongoDB) and DB GUI clients |
 | [`editor/`](editor/) | Cursor / VS Code extensions and settings for Laravel + NestJS, with an optional PhpStorm feel |
 
 ## Quick start
@@ -37,6 +37,12 @@ Try it without changing anything first:
 .\jahiz.ps1 -DryRun -Target both     # are all packages and extensions available? installs nothing
 ```
 
+Need only a few tools? Name them and everything else is skipped:
+
+```powershell
+.\jahiz.ps1 -Only git,powershell,font     # Git, PowerShell 7 and the JetBrains Mono font
+```
+
 Other ways:
 
 - **Zip:** download `jahiz-env-vX.Y.Z.zip` / `jahiz-editor-vX.Y.Z.zip` from the
@@ -54,6 +60,7 @@ Check a download yourself:
 |---|---|
 | `-DryRun` | Only check availability; install and change nothing |
 | `-Yes` | Accept every default (optional heavy things like Docker, editors and databases stay off) |
+| `-Only <tools>` | Install just these and skip the rest: `composer`, `git`, `node`, `nest`, `docker`, `powershell`, `font` |
 | `-Target cursor\|code\|both` | Which editor to configure |
 | `-Source phpstorm\|vscode\|recommended\|author` | Where editor settings come from |
 | `-SkipEnv` / `-SkipEditor` | Run only one of the tools |
@@ -65,7 +72,7 @@ Docs: [How this repo is organized](docs/architecture.md) | [Env usage](docs/env/
 
 ## Env tool (`env/`)
 
-Checks Herd / Laragon / PHP, Composer, Git, Node.js, NestJS CLI and Docker Desktop, and installs what is missing
+Checks Herd / Laragon / PHP, Composer, Git, Node.js, NestJS CLI, Docker Desktop, PowerShell 7 and the JetBrains Mono font, and installs what is missing
 (with winget), asking before each install.
 
 ```powershell

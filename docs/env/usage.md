@@ -15,7 +15,8 @@ Or double-click the `.bat` launcher in `env\`.
 |---|---|---|
 | `-CheckOnly` | switch | Report what is installed or missing; install nothing. |
 | `-DryRun` | switch | Check that every package id / installer / npm package is still available; install nothing (see [Dry run](#dry-run)). |
-| `-Yes` | switch | Accept every default: installs everything missing except optional tools (Docker, editors, databases, GUI clients), Herd for PHP, latest versions. |
+| `-Only` | `composer`, `git`, `node`, `nest`, `docker`, `powershell`, `font` (comma-separated) | Check / install just these; everything else is skipped (see [Only some tools](#only-some-tools)). |
+| `-Yes` | switch | Accept every default: installs everything missing except optional tools (Docker, PowerShell 7, JetBrains Mono, editors, databases, GUI clients), Herd for PHP, latest versions. |
 | `-MaxRetries` | number (default 4) | Retries per network step. |
 | `-Version` | switch | Print the version and exit. |
 
@@ -27,6 +28,9 @@ Examples:
 
 # Install everything missing with defaults, no questions
 .\env\jahiz-env.ps1 -Yes
+
+# Only Git, PowerShell 7 and the JetBrains Mono font
+.\env\jahiz-env.ps1 -Only git,powershell,font
 
 # Is the catalogue still valid? (installs nothing)
 .\env\jahiz-env.ps1 -DryRun
@@ -44,9 +48,11 @@ Examples:
 | 6 | Node.js (+npm) | `node --version` | `herd node:install` with Herd, otherwise winget `OpenJS.NodeJS.LTS` | |
 | 7 | NestJS CLI | `nest --version` | `npm install -g @nestjs/cli` | Needs Node.js first. |
 | 8 | Docker Desktop | `docker --version` | winget `Docker.DockerDesktop` | **Optional** (question defaults to No, `-Yes` skips it): ~1 GB, needs WSL 2, free for personal use and small companies only. Restart Windows afterwards. |
-| 9 | Editors | usual install folders (incl. JetBrains Toolbox for PhpStorm), then the `code` / `cursor` command, then `winget list` | winget `JetBrains.PhpStorm`, `Microsoft.VisualStudioCode`, `Anysphere.Cursor` | **Optional**, pick any (see [Editors](#editors)). |
-| 10 | Databases | Windows service (`postgresql*`, `MySQL*`, `MariaDB*`, `Memurai*`, `MongoDB*`) | official installer via winget, **interactive** | **Optional**, pick any (see [Databases](#databases)). |
-| 11 | DB GUI clients | `winget list` (programs already on the PC) | winget | **Optional**, pick any. |
+| 9 | PowerShell 7 | `pwsh --version` | winget `Microsoft.PowerShell` | **Optional**. Installs next to the built-in Windows PowerShell; start it with `pwsh`. |
+| 10 | JetBrains Mono font | Windows font list (this user or all users) | Official zip from [JetBrains' GitHub](https://github.com/JetBrains/JetBrainsMono/releases), SHA-256 checked | **Optional** (see [JetBrains Mono](#jetbrains-mono)). |
+| 11 | Editors | usual install folders (incl. JetBrains Toolbox for PhpStorm), then the `code` / `cursor` command, then `winget list` | winget `JetBrains.PhpStorm`, `Microsoft.VisualStudioCode`, `Anysphere.Cursor` | **Optional**, pick any (see [Editors](#editors)). |
+| 12 | Databases | Windows service (`postgresql*`, `MySQL*`, `MariaDB*`, `Memurai*`, `MongoDB*`) | official installer via winget, **interactive** | **Optional**, pick any (see [Databases](#databases)). |
+| 13 | DB GUI clients | `winget list` (programs already on the PC) | winget | **Optional**, pick any. |
 
 ## Choosing the PHP environment
 
@@ -59,11 +65,33 @@ If neither Herd nor Laragon is found, it asks:
 
 Choose only one. Herd and Laragon both put their own PHP first in PATH, so having both makes it unclear which `php` runs.
 
+## Only some tools
+
+`-Only` limits the run to the tools you name. The PHP environment, editors and databases are not offered.
+
+```powershell
+.\env\jahiz-env.ps1 -Only git,powershell,font        # asks for each missing one (Enter = yes)
+.\env\jahiz-env.ps1 -Only git,powershell,font -Yes   # no questions
+```
+
+It also works with `-CheckOnly` and `-DryRun`, and through `jahiz.ps1` (which then skips the editor tool).
+
+## JetBrains Mono
+
+Installs the 16 styles of JetBrains Mono for your Windows user only, so it needs no admin rights and no winget.
+The version is fixed in `$JetBrainsMono` together with its checksum. The "NL" (no ligatures) and Nerd Font builds are
+different fonts: having one of them does not count as installed.
+
+The font does not switch on by itself:
+
+- **VS Code / Cursor:** set `editor.fontFamily` to `JetBrains Mono`
+- **PhpStorm:** Settings > Editor > Font
+
 ## Dry run
 
 `-DryRun` checks the whole catalogue without installing anything: every winget id (with `winget` when it is
 installed, otherwise in the [winget-pkgs](https://github.com/microsoft/winget-pkgs) repository), the official
-installer URLs (Composer), and the npm packages (also flagged when deprecated).
+download URLs (Composer, JetBrains Mono), and the npm packages (also flagged when deprecated).
 Exit code `0` = all available, `2` = something is missing, `3` = some lookups could not be checked.
 CI runs it on real Windows on every push and every Monday (see [Testing](../testing.md)).
 
@@ -160,6 +188,8 @@ For each install it asks "Install the latest X?". Answer no to pick from a list 
 | 0 | PHP and Node.js are both available at the end |
 | 1 | PHP or Node.js is still missing |
 
+With `-Only`: `0` when every chosen tool is installed, `1` when one is missing, skipped or failed, or the name is unknown.
+
 Other tools read this code (the editor tool runs env when PHP or Node.js is missing).
 
 ## Logs
@@ -188,7 +218,7 @@ All the data is at the top of `jahiz-env.ps1`.
 
 **`$PhpEnvs`**: the choices for step 1 (Herd, Laragon). Fields: `Key`, `Name`, `Detect`, `Winget`, `Url`.
 
-**`$Tools`**: the catalogue for steps 3 to 8. Fields:
+**`$Tools`**: the catalogue for steps 3 to 10. Fields:
 
 | Field | Meaning |
 |---|---|
@@ -197,6 +227,7 @@ All the data is at the top of `jahiz-env.ps1`.
 | `Detect` | Script block returning an object with `Version` and `Path`, or `$null` |
 | `Winget` | winget package ids, tried in order; the first that exists is used |
 | `Npm` | Global npm package (used instead of winget) |
+| `Install` | Script block that installs it and returns `$true` / `$false` (used instead of winget); `Check` is the URL `-DryRun` looks up |
 | `Needs` | `Key` of a tool that must be present first |
 | `Url` | Manual download page, shown when it cannot be installed |
 | `Note` | Message shown after installing |

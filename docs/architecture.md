@@ -7,7 +7,7 @@ Docs for a tool live in `docs/<tool>/`.
 
 | Tool | Folder | Job | Docs |
 |---|---|---|---|
-| env | `env/` | Check and install dev tools (PHP environment, Composer, Git, Node.js, NestJS CLI, Docker) | [docs/env/usage.md](env/usage.md) |
+| env | `env/` | Check and install dev tools (PHP environment, Composer, Git, Node.js, NestJS CLI, Docker, PowerShell 7, JetBrains Mono) | [docs/env/usage.md](env/usage.md) |
 | editor | `editor/` | Set up Cursor / VS Code extensions and settings | [docs/editor/usage.md](editor/usage.md) |
 
 Why separate tools instead of one big script:
@@ -19,7 +19,7 @@ Why separate tools instead of one big script:
 ## One entry point: `jahiz.ps1`
 
 `jahiz.ps1` at the repo root runs the tools in order (`env`, then `editor` with `-SkipEnvCheck`) and passes
-`-Yes`, `-DryRun`, `-Target`, `-Source` through. It is not a tool itself, just the front door:
+`-Yes`, `-DryRun`, `-Only` (env only, skips the editor tool), `-Target`, `-Source` through. It is not a tool itself, just the front door:
 
 - In a clone it uses `env\` and `editor\` next to it.
 - Downloaded alone, it fetches `jahiz-env.ps1` and `jahiz-editor.ps1` from the release **with its own
@@ -53,7 +53,7 @@ flowchart LR
 
 - `editor` checks for `php` and `node`. If one is missing it asks: "Run the dev tools setup (env) first?"
 - It looks for env in this order: `../env/jahiz-env.ps1` (clone), the same folder, then a download from the latest release.
-- `env` exits with **0** when PHP and Node.js are both available, **1** otherwise.
+- `env` exits with **0** when PHP and Node.js are both available, **1** otherwise (with `-Only`: when every chosen tool is installed).
 - `editor` refreshes PATH and continues either way (it warns if something is still missing).
 - `-SkipEnvCheck` turns the whole check off.
 

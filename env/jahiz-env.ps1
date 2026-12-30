@@ -15,6 +15,8 @@
   Otherwise every tool comes from its official publisher through winget.
     NestJS CLI       npm install -g @nestjs/cli
     Docker Desktop   optional
+    PowerShell 7     optional (installs next to the built-in Windows PowerShell; run it with 'pwsh')
+    JetBrains Mono   optional font, for this Windows user only (no admin)
     Editors          optional, pick any: PhpStorm, VS Code, Cursor (checked first; only missing ones are offered)
     Databases        optional, pick any: PostgreSQL, MySQL, MariaDB, Redis (Memurai), MongoDB
                      native official installers (their own setup window asks for the admin password);
@@ -29,11 +31,14 @@
     -DryRun      check that every package id in the catalogue still exists (winget, or the winget-pkgs
                  repository when winget is not available) and the npm packages; installs nothing.
                  Exit code 0 = all available, 2 = something is missing, 3 = some lookups could not be checked
-    -Yes         accept every default (installs everything missing except optional tools: Docker, editors, databases, GUI clients; Herd for PHP)
+    -Only        check / install just these tools and nothing else, e.g. -Only git,powershell,font
+                 (composer, git, node, nest, docker, powershell, font). With -Yes it installs them without asking.
+    -Yes         accept every default (installs everything missing except optional tools: Docker, PowerShell 7, JetBrains Mono, editors, databases, GUI clients; Herd for PHP)
     -MaxRetries  retries per network step (default 4)
     -Version     print the version and exit
 
   Exit code: 0 when PHP and Node.js are available at the end, 1 otherwise.
+             With -Only: 0 when every chosen tool is installed, 1 otherwise.
   Other tools (e.g. editor/jahiz-editor.ps1) call this script and read the exit code.
 #>
 [CmdletBinding()]
@@ -42,6 +47,7 @@ param(
     [switch]$Yes,
     [int]$MaxRetries = 4,
     [switch]$DryRun,
+    [string[]]$Only,
     [switch]$Version
 )
 
@@ -211,6 +217,82 @@ function Find-Laragon {
 }
 
 # ---------------------------------------------------------------------------
+# JetBrains Mono font (per user, no admin). Official zip from github.com/JetBrains/JetBrainsMono.
+# To update: change Version, Url and Sha256 together.
+# ---------------------------------------------------------------------------
+$JetBrainsMono = @{
+    Version = '2.304'
+    Url     = 'https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip'
+    Sha256  = '6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf'
+}
+
+function Find-JetBrainsMono {
+    # Installed for this user or for everyone, and the font file is still there.
+    # "JetBrains Mono NL" and the Nerd Font builds are different families, so they do not count.
+    foreach ($hive in 'HKCU:', 'HKLM:') {
+        $key = Get-ItemProperty -Path "$hive\Software\Microsoft\Windows NT\CurrentVersion\Fonts" -ErrorAction SilentlyContinue
+        if (-not $key) { continue }
+        foreach ($p in $key.PSObject.Properties) {
+            if ($p.Name -notmatch '^JetBrains Mono( Regular)?( \(TrueType\))?$') { continue }
+            $file = [string]$p.Value
+            if (-not [IO.Path]::IsPathRooted($file)) { $file = [IO.Path]::Combine($env:windir, 'Fonts', $file) }
+            if (Test-Path -LiteralPath $file) { return [pscustomobject]@{ Version = ''; Path = $file } }
+        }
+    }
+    return $null
+}
+
+function Install-JetBrainsMono {
+    $font = $JetBrainsMono
+    $zip = Join-Path $env:TEMP "JetBrainsMono-$($font.Version).zip"
+    Info "Downloading JetBrains Mono $($font.Version): $($font.Url)"
+    Invoke-WithRetry { Invoke-WebRequest -Uri $font.Url -OutFile $zip -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop } 'Download JetBrains Mono' 'github.com'
+    try {
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash -ne $font.Sha256) {
+            Err 'The JetBrains Mono download does not match its expected checksum; not installing it.'
+            return $false
+        }
+        $dir = [IO.Path]::Combine($env:LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts')
+        $reg = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+        New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null
+        if (-not (Test-Path $reg)) { New-Item -Path $reg -Force -ErrorAction Stop | Out-Null }
+        $files = @()
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            # Regular goes last: it is what detection looks for, so a run that stops halfway is repeated next time
+            $entries = @($archive.Entries | Where-Object { $_.FullName -like 'fonts/ttf/JetBrainsMono-*.ttf' } | Sort-Object { $_.Name -like '*-Regular.ttf' })
+            if (-not $entries.Count) { throw 'no font files in the download' }
+            foreach ($e in $entries) {
+                $dest = Join-Path $dir $e.Name
+                # Same file already there (maybe in use by an open app): keep it
+                if (-not ((Test-Path -LiteralPath $dest) -and (Get-Item -LiteralPath $dest).Length -eq $e.Length)) {
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true)
+                }
+                $style = ($e.Name -replace '^JetBrainsMono-|\.ttf$', '') -creplace '(?<=[a-z])(?=[A-Z])', ' '
+                New-ItemProperty -Path $reg -Name "JetBrains Mono $style (TrueType)" -Value $dest -PropertyType String -Force -ErrorAction Stop | Out-Null
+                $files += $dest
+            }
+        } finally { $archive.Dispose() }
+        Info "$($files.Count) font styles installed for this user"
+        # Make the font usable now; without this it appears after the next sign-in
+        try {
+            if (-not ('Jahiz.Fonts' -as [type])) {
+                Add-Type -Namespace Jahiz -Name Fonts -ErrorAction Stop -MemberDefinition @'
+[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern int AddFontResourceW(string file);
+[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+'@
+            }
+            foreach ($f in $files) { $null = [Jahiz.Fonts]::AddFontResourceW($f) }
+            $r = [IntPtr]::Zero
+            # HWND_BROADCAST, WM_FONTCHANGE, SMTO_ABORTIFHUNG
+            $null = [Jahiz.Fonts]::SendMessageTimeoutW([IntPtr]0xffff, 0x1D, [IntPtr]::Zero, [IntPtr]::Zero, 2, 1000, [ref]$r)
+        } catch { Warn 'The font will appear after you sign out and in again.' }
+        return $true
+    } finally { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------------------------------------------------------------------------
 # Catalogue. Edit here to add a tool (see docs/env/usage.md).
 #   Detect   scriptblock returning an object with Version/Path, or $null
 #   Winget   winget package ids, tried in order (the first that exists is used)
@@ -218,6 +300,8 @@ function Find-Laragon {
 #   Needs    key of a tool that must be present first
 #   Direct   official installer URL + silent args, for tools that have no winget package
 #            (downloaded to TEMP, Authenticode signature must be valid before it runs)
+#   Install  scriptblock that installs it and returns $true / $false (instead of winget);
+#            Check is the download URL that -DryRun looks up
 #   Url      manual download page, shown when it cannot be installed
 #   Note     shown after installing
 #   Optional heavy or not always needed: the install question defaults to No
@@ -239,7 +323,25 @@ $Tools = @(
        Optional = $true
        Warning = 'Heavy: ~1 GB download, needs WSL 2 and uses RAM while running. Free for personal use and small companies; larger companies need a paid Docker subscription.'
        Note = 'Docker Desktop needs WSL 2 / virtualization. Restart Windows, then open Docker Desktop once.' }
+    @{ Key = 'powershell'; Name = 'PowerShell 7';     Detect = { Get-CmdVersion pwsh };     Winget = @('Microsoft.PowerShell'); Url = 'https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows'
+       Optional = $true
+       Note = "PowerShell 7 is installed next to the built-in Windows PowerShell. Start it with 'pwsh'." }
+    @{ Key = 'font';     Name = 'JetBrains Mono font'; Detect = { Find-JetBrainsMono };     Install = { Install-JetBrainsMono }; Check = $JetBrainsMono.Url; Url = 'https://www.jetbrains.com/lp/mono/'
+       Optional = $true
+       Note = "To use the font: VS Code / Cursor setting editor.fontFamily = 'JetBrains Mono'; PhpStorm: Settings > Editor > Font. Restart open apps first." }
 )
+
+# -Only git,powershell,font ("powershell -File" passes the list as one string, so split it here)
+$OnlyKeys = @()
+if ($PSBoundParameters.ContainsKey('Only')) {
+    $valid = @($Tools | Where-Object { -not $_.Bundled } | ForEach-Object { $_.Key })
+    $OnlyKeys = @($Only | ForEach-Object { "$_" -split '[,\s]+' } | Where-Object { $_ } | ForEach-Object { $_.ToLower() } | Select-Object -Unique)
+    $unknown = @($OnlyKeys | Where-Object { $_ -notin $valid })
+    if ($unknown.Count -or -not $OnlyKeys.Count) {
+        Err "-Only: unknown tool '$($unknown -join ', ')'. Use one or more of: $($valid -join ', ')"
+        exit 1
+    }
+}
 
 # ---------------------------------------------------------------------------
 # winget
@@ -348,6 +450,7 @@ function Install-Direct($tool) {
 }
 
 function Install-Tool($tool) {
+    if ($tool.Install) { return (& $tool.Install) }
     if ($tool.Direct -and -not $tool.Winget) { return (Install-Direct $tool) }
     if ($tool.Npm) {
         $v = Select-Version $tool.Name (Get-NpmVersions $tool.Npm)
@@ -744,13 +847,16 @@ function Invoke-DryRun {
     Step ("Dry run: package ids ({0})" -f $(if ($HasWinget) { 'winget' } else { 'winget-pkgs repository' }))
     $bad = 0
     $slots = @()
-    foreach ($e in $PhpEnvs)     { $slots += @{ Name = $e.Name; Ids = $e.Winget } }
-    foreach ($t in $Tools)       { if ($t.Winget) { $slots += @{ Name = $t.Name; Ids = $t.Winget } } }
-    foreach ($a in $EditorApps)  { $slots += @{ Name = $a.Name; Ids = $a.Winget } }
-    foreach ($d in $Databases)   { if ($d.Winget) { $slots += @{ Name = $d.Name; Ids = $d.Winget } } }
-    foreach ($c in $DbClients)   { $slots += @{ Name = ($c.Name -split '\s{2,}')[0]; Ids = $c.Winget } }
-    $slots += @{ Name = 'Official PHP'; Ids = @($OfficialPhpLines | ForEach-Object { "PHP.PHP.$_" }); AllLines = $true }
-    foreach ($d in $Databases)   { if ($d.Lines) { $slots += @{ Name = $d.Name; Ids = @($d.Lines | ForEach-Object { $d.IdFormat -f $_ }); AllLines = $true } } }
+    $dryTools = @($Tools | Where-Object { -not $OnlyKeys.Count -or $_.Key -in $OnlyKeys })
+    foreach ($t in $dryTools)    { if ($t.Winget) { $slots += @{ Name = $t.Name; Ids = $t.Winget } } }
+    if (-not $OnlyKeys.Count) {
+        foreach ($e in $PhpEnvs)     { $slots += @{ Name = $e.Name; Ids = $e.Winget } }
+        foreach ($a in $EditorApps)  { $slots += @{ Name = $a.Name; Ids = $a.Winget } }
+        foreach ($d in $Databases)   { if ($d.Winget) { $slots += @{ Name = $d.Name; Ids = $d.Winget } } }
+        foreach ($c in $DbClients)   { $slots += @{ Name = ($c.Name -split '\s{2,}')[0]; Ids = $c.Winget } }
+        $slots += @{ Name = 'Official PHP'; Ids = @($OfficialPhpLines | ForEach-Object { "PHP.PHP.$_" }); AllLines = $true }
+        foreach ($d in $Databases)   { if ($d.Lines) { $slots += @{ Name = $d.Name; Ids = @($d.Lines | ForEach-Object { $d.IdFormat -f $_ }); AllLines = $true } } }
+    }
 
     foreach ($slot in $slots) {
         if ($slot.AllLines) {
@@ -778,15 +884,16 @@ function Invoke-DryRun {
     }
 
     Step 'Dry run: official installers (no winget package)'
-    foreach ($t in $Tools | Where-Object { $_.Direct }) {
+    foreach ($t in $dryTools | Where-Object { $_.Direct -or $_.Check }) {
+        $url = if ($t.Direct) { $t.Direct.Url } else { $t.Check }
         try {
-            $null = Invoke-WithRetry { Invoke-WebRequest -Uri $t.Direct.Url -Method Head -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop } "Check $($t.Direct.Url)" ([uri]$t.Direct.Url).Host
-            Ok ("{0,-28} {1}" -f $t.Name, $t.Direct.Url)
-        } catch { Err ("{0,-28} {1} not reachable" -f $t.Name, $t.Direct.Url); $bad++ }
+            $null = Invoke-WithRetry { Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop } "Check $url" ([uri]$url).Host
+            Ok ("{0,-28} {1}" -f $t.Name, $url)
+        } catch { Err ("{0,-28} {1} not reachable" -f $t.Name, $url); $bad++ }
     }
 
     Step 'Dry run: npm packages'
-    foreach ($t in $Tools | Where-Object { $_.Npm }) {
+    foreach ($t in $dryTools | Where-Object { $_.Npm }) {
         try {
             $info = Invoke-WithRetry { Invoke-RestMethod -Uri ("https://registry.npmjs.org/{0}/latest" -f ($t.Npm -replace '/', '%2f')) -TimeoutSec 30 -ErrorAction Stop } "npm lookup $($t.Npm)" 'registry.npmjs.org'
             if ($info.deprecated) { Err ("{0,-28} {1} is DEPRECATED: {2}" -f $t.Name, $t.Npm, $info.deprecated); $bad++ }
@@ -803,7 +910,9 @@ function Invoke-DryRun {
 
 if ($DryRun) { Invoke-DryRun }
 
-if (-not $HasWinget -and -not $CheckOnly) {
+# Without winget only report, unless every tool picked with -Only installs some other way
+$needWinget = -not $OnlyKeys.Count -or @($Tools | Where-Object { $_.Key -in $OnlyKeys -and $_.Winget }).Count
+if (-not $HasWinget -and -not $CheckOnly -and $needWinget) {
     Warn 'winget was not found. Install "App Installer" from the Microsoft Store to let this script install tools.'
     Warn 'Continuing in report-only mode.'
     $CheckOnly = $true
@@ -821,7 +930,9 @@ if ($found.Count -gt 1) {
     $first = Get-CmdVersion php
     if ($first) { Warn "PHP that runs now: $($first.Path)" }
 }
-if ($found.Count -eq 0) {
+if ($OnlyKeys.Count) {
+    Info "Only: $($OnlyKeys -join ', ')"   # Herd / Laragon are detected (Node.js goes through Herd) but not offered
+} elseif ($found.Count -eq 0) {
     Warn 'Neither Herd nor Laragon is installed.'
     if ($CheckOnly) {
         Add-Result 'PHP environment' 'MISSING' 'Herd or Laragon'
@@ -870,13 +981,15 @@ foreach ($r in $found.Values) {
     }
 }
 $UseHerd = [bool]$found['herd']
-if ($UseHerd) { Set-HerdPhpVersions }
+if ($OnlyKeys.Count) { }
+elseif ($UseHerd) { Set-HerdPhpVersions }
 elseif ($found['laragon']) { Info 'Laragon: add more PHP versions by unzipping them into laragon\bin\php (Menu > PHP > Version to switch).' }
 
 # --- Other tools -----------------------------------------------------------
 Step 'Tools'
 $state = @{}
 foreach ($t in $Tools) {
+    if ($OnlyKeys.Count -and $t.Key -notin $OnlyKeys) { continue }
     $r = & $t.Detect
     if ($r) {
         $state[$t.Key] = $true
@@ -896,6 +1009,8 @@ foreach ($t in $Tools) {
         Add-Result $t.Name 'MISSING' 'Herd / Laragon / official PHP'
         continue
     }
+    # With -Only the needed tool may not have been looked at yet
+    if ($t.Needs -and -not $state.ContainsKey($t.Needs)) { $state[$t.Needs] = [bool](& ($Tools | Where-Object { $_.Key -eq $t.Needs }).Detect) }
     if ($t.Needs -and -not $state[$t.Needs]) {
         Warn "$($t.Name) skipped: needs $($t.Needs) first."
         Add-Result $t.Name 'skipped' "needs $($t.Needs)"
@@ -908,7 +1023,8 @@ foreach ($t in $Tools) {
     }
     if ($t.Warning) { Warn $t.Warning }
     $q = if ($t.Optional) { "$($t.Name) is not installed. Install it? (optional)" } else { "$($t.Name) is not installed. Install it?" }
-    if (-not (Ask-YesNo $q (-not $t.Optional))) {
+    # Naming a tool in -Only is asking for it, so the default is Yes even when it is optional
+    if (-not (Ask-YesNo $q ($OnlyKeys.Count -gt 0 -or -not $t.Optional))) {
         Info "Skipped $($t.Name)."
         Add-Result $t.Name 'skipped' ''
         continue
@@ -938,10 +1054,10 @@ foreach ($t in $Tools) {
 }
 
 # --- Editors ---------------------------------------------------------------
-Invoke-EditorStep
+if (-not $OnlyKeys.Count) { Invoke-EditorStep }
 
 # --- Databases + GUI clients -------------------------------------------------
-Invoke-DatabaseStep
+if (-not $OnlyKeys.Count) { Invoke-DatabaseStep }
 
 # --- Summary ---------------------------------------------------------------
 Step 'Summary'
@@ -949,5 +1065,8 @@ $summary | Format-Table -AutoSize | Out-String -Width 200 | ForEach-Object { Log
 Log "Log file: $LogFile" 'DarkGray'
 Log 'Tip: open a new terminal so every new tool is on PATH.' 'Cyan'
 
+if ($OnlyKeys.Count) {
+    if (@($summary | Where-Object { $_.Status -notmatch '^(present|installed)' }).Count) { exit 1 } else { exit 0 }
+}
 $ready = [bool](Get-Command php -ErrorAction SilentlyContinue) -and [bool](Get-Command node -ErrorAction SilentlyContinue)
 if ($ready) { exit 0 } else { exit 1 }
