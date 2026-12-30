@@ -495,7 +495,8 @@ install_herd() {
 }
 install_php_new() {
     retry php.new run 'Downloading the php.new installer' download "https://php.new/install/linux/$1" "$TMP/php.sh" || return 1
-    run "Installing PHP $1 and Composer (php.new, for this user)" /bin/bash "$TMP/php.sh" || return 1
+    # Its script clears the screen first, and stops where "clear" is not installed
+    run "Installing PHP $1 and Composer (php.new, for this user)" /bin/bash -c 'clear() { :; }; . "$1"' php.new "$TMP/php.sh" || return 1
     refresh_path; has php
 }
 install_php_distro() {
@@ -1651,7 +1652,7 @@ main() {
     [ -n "$ONLY" ] && [ -n "$SKIP_ENV" ] && bad_option '--only picks tools, so it cannot be used with --skip-env'
     [ -n "$ONLY" ] && SKIP_EDITOR=1
 
-    [ -n "${TERM:-}" ] || export TERM=xterm   # some installers stop without it
+    case ${TERM:-dumb} in dumb) TERM=xterm ;; esac; export TERM   # some installers stop without it
     detect_system; setup_output; setup_log
     TMP=$(mktemp -d "${TMPDIR:-/tmp}/jahiz.XXXXXX") || exit 1
     trap cleanup EXIT; trap on_interrupt INT TERM
