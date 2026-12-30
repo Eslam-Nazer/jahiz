@@ -188,3 +188,14 @@ jobs:
             Write-Host "exit $LASTEXITCODE"
           }
           exit 0
+      - uses: actions/checkout@v4
+      - name: terminal setup with only PowerShell 7.7.1 and a clean start
+        shell: powershell
+        run: |
+          Get-ChildItem "$HOME\Documents\PowerShell" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          Remove-Item $env:LOCALAPPDATA\PSResourceGet, "$HOME\Documents\PowerShell" -Recurse -Force -ErrorAction SilentlyContinue
+          $env:Path = "$env:LOCALAPPDATA\Microsoft\WindowsApps;$env:Path"
+          pwsh -v
+          powershell -NoProfile -ExecutionPolicy Bypass -File env\jahiz-env.ps1 -Only powershell,terminal -Terminal suggestions -Yes
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          pwsh -NoProfile -Command '$PROFILE.CurrentUserAllHosts; Get-Module -ListAvailable CompletionPredictor, posh-git | Select-Object Name, Version, Path'

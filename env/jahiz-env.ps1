@@ -841,17 +841,23 @@ function Install-TerminalSetup([string]$Mode) {
             Ok 'Oh My Posh installed'
         }
     }
+    # Each module adds something on its own, so one that cannot be installed does not stop the rest
+    $script:TerminalMissing = @()
     foreach ($m in $TerminalModules) {
         Info "PowerShell module: $m"
-        Invoke-WithRetry {
-            $null = Invoke-Pwsh @"
+        try {
+            Invoke-WithRetry {
+                # -Repository: PowerShell 7.6+ asks Microsoft's own registry (MAR) first, and its "Not Found" would end
+                # the install before the PowerShell Gallery is asked
+                $null = Invoke-Pwsh @"
 `$ErrorActionPreference = 'Stop'
 if (Get-Module -ListAvailable $m) { exit 0 }
-if (Get-Command Install-PSResource -ErrorAction SilentlyContinue) { Install-PSResource $m -Scope CurrentUser -TrustRepository -Quiet }
-else { Install-Module $m -Scope CurrentUser -Force -AllowClobber }
+if (Get-Command Install-PSResource -ErrorAction SilentlyContinue) { Install-PSResource $m -Repository PSGallery -Scope CurrentUser -TrustRepository -Quiet }
+else { Install-Module $m -Repository PSGallery -Scope CurrentUser -Force -AllowClobber }
 if (-not (Get-Module -ListAvailable $m)) { throw 'not found after installing' }
 "@
-        } "Install $m" 'www.powershellgallery.com'
+            } "Install $m" 'www.powershellgallery.com'
+        } catch { Warn "$m is missing: $($_.Exception.Message). Run this again later to add it."; $script:TerminalMissing += $m }
     }
     # Policies that would stop the profile from loading (this process runs with Bypass, so skip that scope)
     $policy = @(Invoke-Pwsh "foreach (`$s in 'MachinePolicy','UserPolicy','CurrentUser','LocalMachine') { `$p = Get-ExecutionPolicy -Scope `$s; if (`$p -ne 'Undefined') { `"`$p`"; break } }")[-1]
@@ -893,7 +899,8 @@ function Invoke-TerminalStep {
     try {
         if (Install-TerminalSetup $pick) {
             Ok "Terminal set up with $($names[$pick])"
-            Add-Result 'Terminal' 'installed' $names[$pick]
+            if ($script:TerminalMissing.Count) { Add-Result 'Terminal' 'partly installed' "missing: $($script:TerminalMissing -join ', ')" }
+            else { Add-Result 'Terminal' 'installed' $names[$pick] }
             Info "Open a new PowerShell 7 window (pwsh) to see it. To make it the default: Windows Terminal > Settings > Startup > Default profile > PowerShell."
             return
         }
