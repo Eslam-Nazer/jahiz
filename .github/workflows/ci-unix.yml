@@ -21,7 +21,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: ShellCheck
         run: shellcheck -S warning jahiz.sh
       - name: Runs on bash 3.2 (the one macOS has)
@@ -37,7 +37,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           rc=0; bash jahiz.sh --dry-run || rc=$?
           [ $rc = 3 ] && { echo '::warning::Some lookups could not be checked'; rc=0; }
@@ -64,7 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Add a user
         run: |
           ${{ matrix.setup }}
@@ -115,7 +115,7 @@ jobs:
             answers: "'Which PHP=2' 'Install fonts=1' 'Set up the terminal=3' 'Install editors=1,2' 'Install database servers=1,4,5' 'Install a database app=1' 'Set up which editor=1'"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: jahiz, by answering the questions
         run: python3 build/test/answer.py ${{ matrix.answers }} -- bash jahiz.sh
       - name: What it left
