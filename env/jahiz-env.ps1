@@ -1299,7 +1299,8 @@ Log "Log file: $LogFile" 'DarkGray'
 Log 'Tip: open a new terminal so every new tool is on PATH.' 'Cyan'
 
 if ($OnlyKeys.Count) {
-    if (@($summary | Where-Object { $_.Status -notmatch '^(present|installed)' }).Count) { exit 1 } else { exit 0 }
+    # 'not installed' = a font that is just another choice, not something missing
+    if (@($summary | Where-Object { $_.Status -notmatch '^(present|installed|not installed)' }).Count) { exit 1 } else { exit 0 }
 }
 $ready = [bool](Get-Command php -ErrorAction SilentlyContinue) -and [bool](Get-Command node -ErrorAction SilentlyContinue)
 if ($ready) { exit 0 } else { exit 1 }
