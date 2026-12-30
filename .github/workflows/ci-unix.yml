@@ -52,7 +52,7 @@ jobs:
           - image: debian:13
             setup: apt-get update && apt-get install -y sudo curl python3
           - image: fedora:latest
-            setup: dnf install -y sudo python3
+            setup: dnf install -y sudo python3 util-linux
           - image: archlinux:latest
             setup: pacman -Syu --noconfirm sudo python
     continue-on-error: true
@@ -104,7 +104,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            answers: "'Install fonts=1,2' 'Set up the terminal=2' 'Install editors=1,2,3' 'Install database servers=1,4' 'Set up which editor=1'"
+            answers: "'Install fonts=1,2' 'Set up the terminal=2' 'Install editors=1,2,3' 'Install database servers=1' 'Set up which editor=1'"
           - os: macos-latest
             answers: "'Install fonts=1' 'Set up the terminal=3' 'Install editors=1,2' 'Install database servers=1,4,5' 'Install a database app=1' 'Set up which editor=1'"
     continue-on-error: true

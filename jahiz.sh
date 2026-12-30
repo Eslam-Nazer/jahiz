@@ -441,7 +441,7 @@ write_block() {   # write_block FILE NAME  (content on stdin)
     else
         { [ -s "$file" ] && { cat "$file"; echo; }; cat "$new.body"; } >"$new"
     fi
-    cmp -s "$new" "$file" && return 0
+    [ "$(cat "$new")" = "$(cat "$file")" ] && return 0
     if [ -s "$file" ]; then
         backup="$file.jahiz-bak-$(date +%Y%m%d-%H%M%S)"
         cp "$file" "$backup" && info "Backup: $backup"
@@ -1375,7 +1375,7 @@ needs_brew() {
 # attempt "Name" "what to do when it fails" installer args...
 attempt() {
     local name=$1 help=$2; shift 2
-    if "$@"; then result_ok "$name installed"; else result_fail "$name was not installed. $help"; return 1; fi
+    if "$@"; then result_ok "$name installed"; else result_fail "Not installed: $name. $help"; return 1; fi
 }
 do_env() {
     local k v again='Run jahiz again to retry; the log has the details.'
@@ -1651,6 +1651,7 @@ main() {
     [ -n "$ONLY" ] && [ -n "$SKIP_ENV" ] && bad_option '--only picks tools, so it cannot be used with --skip-env'
     [ -n "$ONLY" ] && SKIP_EDITOR=1
 
+    [ -n "${TERM:-}" ] || export TERM=xterm   # some installers stop without it
     detect_system; setup_output; setup_log
     TMP=$(mktemp -d "${TMPDIR:-/tmp}/jahiz.XXXXXX") || exit 1
     trap cleanup EXIT; trap on_interrupt INT TERM
