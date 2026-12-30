@@ -171,31 +171,29 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - shell: powershell
-        run: |
-          pwsh -NoProfile -Command 'pwsh -v; Get-Module -ListAvailable Microsoft.PowerShell.PSResourceGet; Get-PSResourceRepository | ft Name,Uri,Trusted,Priority'
-          winget install --id Microsoft.PowerShell --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Select-Object -Last 3
-          $new = "$env:LOCALAPPDATA\Microsoft\WindowsApps\pwsh.exe"; Test-Path $new
-          Get-ChildItem $env:LOCALAPPDATA\PSResourceGet -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
-          Remove-Item $env:LOCALAPPDATA\PSResourceGet -Recurse -Force -ErrorAction SilentlyContinue
-          & $new -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); Get-Module -ListAvailable Microsoft.PowerShell.PSResourceGet, PowerShellGet; Get-PSResourceRepository | ft Name,Uri,Trusted,Priority,ApiVersion'
-          foreach ($c in 'Install-PSResource CompletionPredictor -Scope CurrentUser -TrustRepository -Quiet',
-                         '$ErrorActionPreference = [string][char]83 + [char]116 + [char]111 + [char]112; Install-PSResource CompletionPredictor -Scope CurrentUser -TrustRepository -Quiet -Reinstall',
-                         '$ErrorActionPreference = [string][char]83 + [char]116 + [char]111 + [char]112; Install-PSResource CompletionPredictor -Scope CurrentUser -TrustRepository -Quiet -Reinstall -Repository PSGallery',
-                         '$ErrorActionPreference = [string][char]83 + [char]116 + [char]111 + [char]112; Install-PSResource posh-git -Scope CurrentUser -TrustRepository -Quiet -Repository PSGallery') {
-            Write-Host "== $c"
-            & $new -NoProfile -Command "$c; Get-Module -ListAvailable CompletionPredictor, posh-git | Select-Object Name, Version, Path"
-            Write-Host "exit $LASTEXITCODE"
-          }
-          exit 0
       - uses: actions/checkout@v4
-      - name: terminal setup with only PowerShell 7.7.1 and a clean start
+      - name: replace the runner's PowerShell with a clean 7.7.1
         shell: powershell
         run: |
-          Get-ChildItem "$HOME\Documents\PowerShell" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -UseBasicParsing 'https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip' -OutFile "$env:RUNNER_TEMP\ps.zip"
+          Remove-Item "$env:ProgramFiles\PowerShell\7\*" -Recurse -Force
+          Expand-Archive "$env:RUNNER_TEMP\ps.zip" "$env:ProgramFiles\PowerShell\7" -Force
           Remove-Item $env:LOCALAPPDATA\PSResourceGet, "$HOME\Documents\PowerShell" -Recurse -Force -ErrorAction SilentlyContinue
-          $env:Path = "$env:LOCALAPPDATA\Microsoft\WindowsApps;$env:Path"
-          pwsh -v
-          powershell -NoProfile -ExecutionPolicy Bypass -File env\jahiz-env.ps1 -Only powershell,terminal -Terminal suggestions -Yes
+          $ErrorActionPreference = 'Continue'
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); (Get-Module -ListAvailable Microsoft.PowerShell.PSResourceGet).Version; Get-PSResourceRepository | ft Name,Uri,Trusted,Priority; Get-Module -ListAvailable CompletionPredictor, posh-git'
+          Invoke-WebRequest -UseBasicParsing 'https://github.com/Eslam-Nazer/jahiz/releases/download/v0.5.0/jahiz-env.ps1' -OutFile "$env:RUNNER_TEMP\old.ps1"
+      - name: v0.5.0 (expected to fail like the report)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\old.ps1" -Only terminal -Terminal suggestions -Yes
+          Write-Host "old exit $LASTEXITCODE"
+          exit 0
+      - name: this branch
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File env\jahiz-env.ps1 -Only terminal -Terminal suggestions -Yes
+          Write-Host "new exit $LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          pwsh -NoProfile -Command '$PROFILE.CurrentUserAllHosts; Get-Module -ListAvailable CompletionPredictor, posh-git | Select-Object Name, Version, Path'
+          pwsh -NoProfile -Command '$m = Get-Module -ListAvailable CompletionPredictor, posh-git; $m | Select-Object Name, Version, Path; if (@($m.Name | Select-Object -Unique).Count -ne 2) { exit 1 }'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
