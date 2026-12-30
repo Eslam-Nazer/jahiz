@@ -41,7 +41,7 @@ Examples:
 
 | # | Tool | How it is detected | How it is installed | Notes |
 |---|---|---|---|---|
-| 1 | PHP environment | Herd (`Herd.exe` or `~\.config\herd\bin`), Laragon (`laragon.exe` in `C:\laragon`, `D:\laragon`, `~\laragon`) | winget: `BeyondCode.Herd` / `Laravel.Herd`, `LeNgocKhoa.Laragon`, or official PHP | You pick **one** (see below). Warns if both are installed. |
+| 1 | PHP environment | Herd (`Herd.exe` or `~\.config\herd\bin`), Laragon (`laragon.exe` in `C:\laragon`, `D:\laragon`, `~\laragon`) | Herd: official installer from herd.laravel.com, signature checked; Laragon: winget `LeNgocKhoa.Laragon`; or official PHP | You pick **one** (see below). Warns if both are installed. |
 | 2 | PHP versions | Herd's `php*` folders | `herd php:install <ver>` | Only when Herd is installed or chosen. |
 | 3 | PHP | `php --version` | Comes with Herd / Laragon / official PHP | Not installed on its own. |
 | 4 | Composer | `composer --version` | Official `Composer-Setup.exe` from getcomposer.org (no winget package exists); its Authenticode signature must be valid before it runs | Comes with Herd / Laragon. Needs PHP first. |
@@ -123,7 +123,7 @@ Skip the question with `-Terminal`:
 
 `-DryRun` checks the whole catalogue without installing anything: every winget id (with `winget` when it is
 installed, otherwise in the [winget-pkgs](https://github.com/microsoft/winget-pkgs) repository), the official
-download URLs (Composer, fonts, PowerShell modules), and the npm packages (also flagged when deprecated).
+download URLs (Herd, Composer, fonts, PowerShell modules), and the npm packages (also flagged when deprecated).
 Exit code `0` = all available, `2` = something is missing, `3` = some lookups could not be checked.
 CI runs it on real Windows on every push and every Monday (see [Testing](../testing.md)).
 
@@ -183,7 +183,8 @@ For a database extension inside the editor instead of (or as well as) a separate
 - **Installers:** `winget` waits until the installer has finished before the script continues, both for silent
   installs and for interactive ones (where you click Next → Finish, e.g. databases). If an installer closes early and
   keeps working in the background, the check after the install reports it as "not detected yet" instead of "installed".
-- **Herd:** its installer only installs the app; PHP is downloaded the first time Herd is opened. After installing Herd
+- **Herd:** its installer asks one question in its own window, even in silent mode and with `-Yes`: whether to add a
+  Windows Defender exclusion for Herd's folder. The script waits for your answer. The installer only installs the app; PHP is downloaded the first time Herd is opened. After installing Herd
   (or when Herd is installed but has no PHP yet), the script opens Herd and **waits** until PHP appears (up to 10 minutes,
   `$HerdWaitSeconds`), then continues. Press Enter to stop waiting.
 - **Laragon:** the script opens Laragon and waits for you to choose *Menu > Tools > Path > Add Laragon to Path*, then press Enter.
@@ -235,6 +236,7 @@ Other tools read this code (the editor tool runs env when PHP or Node.js is miss
 | `winget` not found | Install **App Installer** from the Microsoft Store. Until then the script runs in report-only mode. |
 | Tool installed but not found | Open a new terminal. For Herd, open the Herd app once so it finishes setup and adds PHP to PATH. |
 | Laragon: `php` not found | Open Laragon, then **Menu > Tools > Path > Add Laragon to Path**. |
+| `the downloaded file is not the version winget knows` | winget's package is out of date and it refused the file. Try again in a few days, or install the tool from its own site. |
 | Docker does not start | Docker Desktop needs WSL 2 / virtualization. Restart Windows, then open Docker Desktop once. |
 | `herd` command fails | Make sure the Herd app is running. |
 | Network drops | The script waits for the internet and retries; raise `-MaxRetries` if needed. |
