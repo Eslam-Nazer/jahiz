@@ -166,11 +166,15 @@ function Wait-ForInternet([string]$HostName) {
     Write-Host ''
     Ok "Back online after ${waited}s"
 }
+# winget refused the file: its checksum is not the one in the package. Usually the download link always gives
+# the newest version and winget does not know that version yet. The file is never installed in that case.
+$HashMismatch = 'the downloaded file is not the version winget knows, so winget did not install it'
+
 function Invoke-WithRetry([scriptblock]$Action, [string]$What, [string]$HostName) {
     for ($i = 1; $i -le $MaxRetries; $i++) {
         try { return & $Action }
         catch {
-            if ("$($_.Exception.Message)" -eq 'NOTFOUND') { throw }   # a definite 'does not exist': no retry
+            if ("$($_.Exception.Message)" -in 'NOTFOUND', $HashMismatch) { throw }   # a definite answer: trying again cannot change it
             $delay = [Math]::Min(60, [Math]::Pow(2, $i))
             Warn ("{0} failed (attempt {1}/{2}): {3}" -f $What, $i, $MaxRetries, ($_.Exception.Message -split "`n")[0])
             Wait-ForInternet $HostName
@@ -234,15 +238,19 @@ function Find-Pwsh {
 #   Winget   winget package ids, tried in order (the first that exists is used)
 #   Npm      global npm package (instead of winget)
 #   Needs    key of a tool that must be present first
-#   Direct   official installer URL + silent args, for tools that have no winget package
-#            (downloaded to TEMP, Authenticode signature must be valid before it runs)
+#   Direct   official installer URL + silent args, for tools that have no (working) winget package
+#            (downloaded to TEMP, Authenticode signature must be valid before it runs;
+#            Signer: the signature must also belong to this organization)
 #   Url      manual download page, shown when it cannot be installed
 #   Note     shown after installing
 #   Optional heavy or not always needed: the install question defaults to No
 #   Warning  shown before asking (size, licence, requirements)
 # ---------------------------------------------------------------------------
 $PhpEnvs = @(
-    @{ Key = 'herd';    Name = 'Laravel Herd'; Detect = { Find-Herd };    Winget = @('BeyondCode.Herd', 'Laravel.Herd'); Url = 'https://herd.laravel.com/windows' }
+    @{ Key = 'herd';    Name = 'Laravel Herd'; Detect = { Find-Herd };    Url = 'https://herd.laravel.com/windows'
+       # Not from winget: its package points at this same always-newest link, so its checksum is out of date after
+       # every Herd release and winget refuses the file. The publisher's signature is checked instead.
+       Direct = @{ Url = 'https://herd.laravel.com/download/windows'; Args = '/S'; Signer = 'Beyond Code GmbH' } }
     @{ Key = 'laragon'; Name = 'Laragon';      Detect = { Find-Laragon }; Winget = @('LeNgocKhoa.Laragon');            Url = 'https://laragon.org/download/' }
 )
 $Tools = @(
@@ -305,6 +313,7 @@ function Install-WingetPackage([string]$Id, [string]$PkgVersion, [switch]$Intera
         $code = $LASTEXITCODE
         # 0 = ok, 0x8A150061 = already installed, 0x8A15002B = no newer version, 0x8A150109 = ok, restart needed
         if ($code -in 0, -1978335135, -1978335189, -1978334967) { return }
+        if ($code -eq -1978335215) { throw $HashMismatch }   # 0x8A150011
         throw "winget exit code $code"
     } "winget install $Id" $WingetHost
 }
@@ -364,18 +373,27 @@ function Get-NodeLtsVersions {
 }
 
 function Install-Direct($tool) {
-    # Official installer for tools without a winget package. The file must carry a valid Authenticode signature.
-    $file = Join-Path $env:TEMP (Split-Path $tool.Direct.Url -Leaf)
+    # Official installer for tools without a (working) winget package. The file must carry a valid Authenticode signature.
+    $file = Join-Path $env:TEMP "jahiz-$($tool.Key)-setup.exe"
+    $ProgressPreference = 'SilentlyContinue'   # the progress bar makes big downloads very slow in PowerShell 5.1
     Info "Downloading the official $($tool.Name) installer: $($tool.Direct.Url)"
-    Invoke-WithRetry { Invoke-WebRequest -Uri $tool.Direct.Url -OutFile $file -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop } "Download $($tool.Name)" ([uri]$tool.Direct.Url).Host
+    Invoke-WithRetry { Invoke-WebRequest -Uri $tool.Direct.Url -OutFile $file -UseBasicParsing -TimeoutSec 1800 -ErrorAction Stop } "Download $($tool.Name)" ([uri]$tool.Direct.Url).Host
     $sig = Get-AuthenticodeSignature -FilePath $file
     if ($sig.Status -ne 'Valid') {
         Err "The $($tool.Name) installer signature is '$($sig.Status)'; not running it. Install it from $($tool.Url)"
         Remove-Item $file -Force -ErrorAction SilentlyContinue
         return $false
     }
+    if ($tool.Direct.Signer -and $sig.SignerCertificate.Subject -notmatch "(^|, )O=`"?$([regex]::Escape($tool.Direct.Signer))`"?(,|$)") {
+        Err "The $($tool.Name) installer is signed by someone else ($($sig.SignerCertificate.Subject)); not running it."
+        Remove-Item $file -Force -ErrorAction SilentlyContinue
+        return $false
+    }
     Info "Signature OK ($($sig.SignerCertificate.Subject)). Running the installer..."
-    $p = Start-Process -FilePath $file -ArgumentList $tool.Direct.Args -Wait -PassThru
+    $p = Start-Process -FilePath $file -ArgumentList $tool.Direct.Args -PassThru
+    # Not -Wait: that also waits for an app the installer opens at the end. Reading Handle keeps ExitCode available.
+    $null = $p.Handle
+    $p.WaitForExit()
     Remove-Item $file -Force -ErrorAction SilentlyContinue
     if ($p.ExitCode -ne 0) { Err "$($tool.Name) installer exit code $($p.ExitCode)"; return $false }
     return $true
@@ -1063,7 +1081,7 @@ function Invoke-DryRun {
     foreach ($t in $dryTools)    { if ($t.Winget) { $slots += @{ Name = $t.Name; Ids = $t.Winget } } }
     if (Test-Wanted 'terminal')  { $slots += @{ Name = $OhMyPosh.Name; Ids = $OhMyPosh.Winget } }
     if (-not $OnlyKeys.Count) {
-        foreach ($e in $PhpEnvs)     { $slots += @{ Name = $e.Name; Ids = $e.Winget } }
+        foreach ($e in $PhpEnvs)     { if ($e.Winget) { $slots += @{ Name = $e.Name; Ids = $e.Winget } } }
         foreach ($a in $EditorApps)  { $slots += @{ Name = $a.Name; Ids = $a.Winget } }
         foreach ($d in $Databases)   { if ($d.Winget) { $slots += @{ Name = $d.Name; Ids = $d.Winget } } }
         foreach ($c in $DbClients)   { $slots += @{ Name = ($c.Name -split '\s{2,}')[0]; Ids = $c.Winget } }
@@ -1097,7 +1115,7 @@ function Invoke-DryRun {
     }
 
     Step 'Dry run: downloads (no winget package)'
-    $urls = @($dryTools | Where-Object { $_.Direct } | ForEach-Object { @{ Name = $_.Name; Url = $_.Direct.Url } })
+    $urls = @(@($PhpEnvs | Where-Object { -not $OnlyKeys.Count }) + $dryTools | Where-Object { $_.Direct } | ForEach-Object { @{ Name = $_.Name; Url = $_.Direct.Url } })
     if (Test-Wanted 'fonts') { $urls += @($Fonts | ForEach-Object { @{ Name = $_.Name; Url = $_.Url } }) }
     foreach ($t in $urls) {
         $url = $t.Url

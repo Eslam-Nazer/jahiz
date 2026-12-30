@@ -156,22 +156,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - shell: pwsh
+      - uses: actions/checkout@v4
+      - shell: powershell
         run: |
-          $ids = 'BeyondCode.Herd','LeNgocKhoa.Laragon','Git.Git','OpenJS.NodeJS.LTS','Docker.DockerDesktop','Microsoft.PowerShell','JetBrains.PhpStorm','Microsoft.VisualStudioCode','Anysphere.Cursor','JanDeDobbeleer.OhMyPosh','PHP.PHP.8.4','PostgreSQL.PostgreSQL.17','Oracle.MySQL','MariaDB.Server','Memurai.MemuraiDeveloper','MongoDB.Server','DBeaver.DBeaver.Community','HeidiSQL.HeidiSQL','PostgreSQL.pgAdmin','Oracle.MySQLWorkbench','MongoDB.Compass.Full','RedisInsight.RedisInsight'
-          foreach ($id in $ids) { Write-Host "== $id"; winget show --id $id --exact --source winget --accept-source-agreements | Select-String '^Version|Installer Type|Installer Url|Installer SHA256' | ForEach-Object { "$_" } }
-      - shell: pwsh
-        run: |
-          foreach ($u in 'https://herd.laravel.com/download/windows', 'https://getcomposer.org/Composer-Setup.exe') {
-            $f = Join-Path $env:RUNNER_TEMP 'setup.exe'
-            $r = Invoke-WebRequest $u -OutFile $f -PassThru
-            $s = Get-AuthenticodeSignature $f
-            Write-Host "== $u -> $($r.BaseResponse.RequestMessage.RequestUri)"
-            Write-Host "$($s.Status) | $($s.SignerCertificate.Subject) | $((Get-FileHash $f).Hash) | $((Get-Item $f).Length)"
-            (Get-Item $f).VersionInfo | Format-List ProductName, ProductVersion, CompanyName, FileDescription, Comments | Out-String | Write-Host
-            $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($f)); 'Nullsoft', 'Inno Setup' | ForEach-Object { "$_ : $($t.Contains($_))" }
-          }
-      - shell: pwsh
-        run: |
-          winget install --id BeyondCode.Herd --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-          Write-Host "exit $LASTEXITCODE"; exit 0
+          (Get-Content env/jahiz-env.ps1 -Raw).Replace('$HerdWaitSeconds = 600', '$HerdWaitSeconds = 60') | Set-Content env/t.ps1 -Encoding ascii
+          powershell -NoProfile -ExecutionPolicy Bypass -File env\t.ps1 -Yes -Terminal none
+          Write-Host "exit $LASTEXITCODE"
+          Get-ChildItem "$env:ProgramFiles\Herd", "$env:LOCALAPPDATA\Programs\Herd", "$env:USERPROFILE\.config\herd\bin" -ErrorAction SilentlyContinue | Select-Object FullName | Out-String | Write-Host
+          if (-not (Test-Path "$env:ProgramFiles\Herd\Herd.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Herd\Herd.exe")) { exit 1 }
+          exit 0
