@@ -15,8 +15,9 @@ Or double-click the `.bat` launcher in `env\`.
 |---|---|---|
 | `-CheckOnly` | switch | Report what is installed or missing; install nothing. |
 | `-DryRun` | switch | Check that every package id / installer / npm package is still available; install nothing (see [Dry run](#dry-run)). |
-| `-Only` | `composer`, `git`, `node`, `nest`, `docker`, `powershell`, `font` (comma-separated) | Check / install just these; everything else is skipped (see [Only some tools](#only-some-tools)). |
-| `-Yes` | switch | Accept every default: installs everything missing except optional tools (Docker, PowerShell 7, JetBrains Mono, editors, databases, GUI clients), Herd for PHP, latest versions. |
+| `-Only` | `composer`, `git`, `node`, `nest`, `docker`, `powershell`, `fonts`, `terminal` (comma-separated) | Check / install just these; everything else is skipped (see [Only some tools](#only-some-tools)). |
+| `-Terminal` | `suggestions`, `ohmyposh`, `none` | Answer the terminal question (see [Terminal](#terminal)). |
+| `-Yes` | switch | Accept every default: installs everything missing except optional tools (Docker, PowerShell 7, fonts, terminal, editors, databases, GUI clients), Herd for PHP, latest versions. |
 | `-MaxRetries` | number (default 4) | Retries per network step. |
 | `-Version` | switch | Print the version and exit. |
 
@@ -29,8 +30,8 @@ Examples:
 # Install everything missing with defaults, no questions
 .\env\jahiz-env.ps1 -Yes
 
-# Only Git, PowerShell 7 and the JetBrains Mono font
-.\env\jahiz-env.ps1 -Only git,powershell,font
+# Only Git, PowerShell 7 and JetBrains Mono
+.\env\jahiz-env.ps1 -Only git,powershell,fonts
 
 # Is the catalogue still valid? (installs nothing)
 .\env\jahiz-env.ps1 -DryRun
@@ -49,10 +50,11 @@ Examples:
 | 7 | NestJS CLI | `nest --version` | `npm install -g @nestjs/cli` | Needs Node.js first. |
 | 8 | Docker Desktop | `docker --version` | winget `Docker.DockerDesktop` | **Optional** (question defaults to No, `-Yes` skips it): ~1 GB, needs WSL 2, free for personal use and small companies only. Restart Windows afterwards. |
 | 9 | PowerShell 7 | `pwsh --version` | winget `Microsoft.PowerShell` | **Optional**. Installs next to the built-in Windows PowerShell; start it with `pwsh`. |
-| 10 | JetBrains Mono font | Windows font list (this user or all users) | Official zip from [JetBrains' GitHub](https://github.com/JetBrains/JetBrainsMono/releases), SHA-256 checked | **Optional** (see [JetBrains Mono](#jetbrains-mono)). |
-| 11 | Editors | usual install folders (incl. JetBrains Toolbox for PhpStorm), then the `code` / `cursor` command, then `winget list` | winget `JetBrains.PhpStorm`, `Microsoft.VisualStudioCode`, `Anysphere.Cursor` | **Optional**, pick any (see [Editors](#editors)). |
-| 12 | Databases | Windows service (`postgresql*`, `MySQL*`, `MariaDB*`, `Memurai*`, `MongoDB*`) | official installer via winget, **interactive** | **Optional**, pick any (see [Databases](#databases)). |
-| 13 | DB GUI clients | `winget list` (programs already on the PC) | winget | **Optional**, pick any. |
+| 10 | Fonts | Windows font list (this user or all users) | Official zip from GitHub, SHA-256 checked | **Optional**, pick any (see [Fonts](#fonts)). |
+| 11 | Terminal | Marked block in the PowerShell 7 profile | PowerShell Gallery modules, winget `JanDeDobbeleer.OhMyPosh` | **Optional**, pick one (see [Terminal](#terminal)). |
+| 12 | Editors | usual install folders (incl. JetBrains Toolbox for PhpStorm), then the `code` / `cursor` command, then `winget list` | winget `JetBrains.PhpStorm`, `Microsoft.VisualStudioCode`, `Anysphere.Cursor` | **Optional**, pick any (see [Editors](#editors)). |
+| 13 | Databases | Windows service (`postgresql*`, `MySQL*`, `MariaDB*`, `Memurai*`, `MongoDB*`) | official installer via winget, **interactive** | **Optional**, pick any (see [Databases](#databases)). |
+| 14 | DB GUI clients | `winget list` (programs already on the PC) | winget | **Optional**, pick any. |
 
 ## Choosing the PHP environment
 
@@ -70,28 +72,58 @@ Choose only one. Herd and Laragon both put their own PHP first in PATH, so havin
 `-Only` limits the run to the tools you name. The PHP environment, editors and databases are not offered.
 
 ```powershell
-.\env\jahiz-env.ps1 -Only git,powershell,font        # asks for each missing one (Enter = yes)
-.\env\jahiz-env.ps1 -Only git,powershell,font -Yes   # no questions
+.\env\jahiz-env.ps1 -Only git,powershell,fonts        # asks for each missing one
+.\env\jahiz-env.ps1 -Only git,powershell,fonts -Yes   # no questions
 ```
 
 It also works with `-CheckOnly` and `-DryRun`, and through `jahiz.ps1` (which then skips the editor tool).
 
-## JetBrains Mono
+## Fonts
 
-Installs the 16 styles of JetBrains Mono for your Windows user only, so it needs no admin rights and no winget.
-The version is fixed in `$JetBrainsMono` together with its checksum. The "NL" (no ligatures) and Nerd Font builds are
-different fonts: having one of them does not count as installed.
+Pick any from a list, or none. Fonts are installed for your Windows user only, so they need no admin rights and no winget.
+Each download is checked against a fixed SHA-256.
 
-The font does not switch on by itself:
+| Font | Source | Notes |
+|---|---|---|
+| JetBrains Mono | [JetBrains' GitHub](https://github.com/JetBrains/JetBrainsMono/releases) | For the editor. The one `-Only fonts -Yes` installs. |
+| JetBrainsMono Nerd Font | [nerd-fonts](https://github.com/ryanoasis/nerd-fonts/releases) | The same font with icons, needed by Oh My Posh. 128 MB download. |
 
-- **VS Code / Cursor:** set `editor.fontFamily` to `JetBrains Mono`
+A font does not switch on by itself:
+
+- **VS Code / Cursor:** `editor.fontFamily`, and `terminal.integrated.fontFamily` for the terminal
 - **PhpStorm:** Settings > Editor > Font
+- **Windows Terminal:** Settings > Defaults > Appearance > Font face
+
+To add a font, edit `$Fonts` (`Key`, `Name`, `Family`, `About`, `Url`, `Sha256`, `Files`, optional `Default`).
+
+## Terminal
+
+Sets up PowerShell 7 (installed first if it is missing). You pick one:
+
+1. **Suggestions + autocomplete:** suggestions while typing (from your history and from completion), a menu on Tab,
+   up / down search the history for what you typed, git branch in the prompt and Tab for git
+2. **The same + Oh My Posh:** Oh My Posh draws the prompt; offers the Nerd Font its icons need
+3. **Leave it as it is** (default, also with `-Yes`)
+
+Skip the question with `-Terminal`:
+
+```powershell
+.\env\jahiz-env.ps1 -Only terminal -Terminal suggestions
+.\env\jahiz-env.ps1 -Only terminal -Terminal ohmyposh
+```
+
+- The settings are one marked block (`# >>> jahiz: terminal`) in your PowerShell 7 profile (`$PROFILE.CurrentUserAllHosts`).
+  The rest of the profile is kept, and it is backed up first (the 5 newest backups stay).
+- Run it again to switch between 1 and 2. To undo it, delete the block.
+- Modules from the PowerShell Gallery: `CompletionPredictor` and `posh-git`. PSReadLine comes with PowerShell 7.
+- Windows PowerShell 5.1 is not changed.
+- The execution policy is never changed. You get a warning if it would stop the profile from loading.
 
 ## Dry run
 
 `-DryRun` checks the whole catalogue without installing anything: every winget id (with `winget` when it is
 installed, otherwise in the [winget-pkgs](https://github.com/microsoft/winget-pkgs) repository), the official
-download URLs (Composer, JetBrains Mono), and the npm packages (also flagged when deprecated).
+download URLs (Composer, fonts, PowerShell modules), and the npm packages (also flagged when deprecated).
 Exit code `0` = all available, `2` = something is missing, `3` = some lookups could not be checked.
 CI runs it on real Windows on every push and every Monday (see [Testing](../testing.md)).
 
@@ -188,7 +220,7 @@ For each install it asks "Install the latest X?". Answer no to pick from a list 
 | 0 | PHP and Node.js are both available at the end |
 | 1 | PHP or Node.js is still missing |
 
-With `-Only`: `0` when every chosen tool is installed, `1` when one is missing, skipped or failed, or the name is unknown.
+With `-Only`: `0` when everything chosen is installed, `1` when something is missing, skipped or failed, or the name is unknown.
 
 Other tools read this code (the editor tool runs env when PHP or Node.js is missing).
 
@@ -218,7 +250,7 @@ All the data is at the top of `jahiz-env.ps1`.
 
 **`$PhpEnvs`**: the choices for step 1 (Herd, Laragon). Fields: `Key`, `Name`, `Detect`, `Winget`, `Url`.
 
-**`$Tools`**: the catalogue for steps 3 to 10. Fields:
+**`$Tools`**: the catalogue for steps 3 to 9. Fields:
 
 | Field | Meaning |
 |---|---|
@@ -227,7 +259,6 @@ All the data is at the top of `jahiz-env.ps1`.
 | `Detect` | Script block returning an object with `Version` and `Path`, or `$null` |
 | `Winget` | winget package ids, tried in order; the first that exists is used |
 | `Npm` | Global npm package (used instead of winget) |
-| `Install` | Script block that installs it and returns `$true` / `$false` (used instead of winget); `Check` is the URL `-DryRun` looks up |
 | `Needs` | `Key` of a tool that must be present first |
 | `Url` | Manual download page, shown when it cannot be installed |
 | `Note` | Message shown after installing |

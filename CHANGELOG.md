@@ -8,8 +8,10 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 ## [Unreleased]
 
 ### Added
-- `env/`: PowerShell 7 (`Microsoft.PowerShell`) and the JetBrains Mono font as optional tools. The font comes from JetBrains' GitHub release (checksum verified) and is installed for the current user only, without admin
-- `-Only` for `jahiz.ps1` and `env/`: check or install just the tools you name, e.g. `-Only git,powershell,font`
+- `env/`: PowerShell 7 (`Microsoft.PowerShell`) as an optional tool
+- `env/`: fonts section, pick any: JetBrains Mono, JetBrainsMono Nerd Font. Official releases, checksum verified, installed for the current user only without admin
+- `env/`: terminal setup for PowerShell 7, pick one: suggestions + autocomplete, the same with Oh My Posh, or leave it as it is (`-Terminal suggestions|ohmyposh|none`)
+- `-Only` for `jahiz.ps1` and `env/`: check or install just what you name, e.g. `-Only git,powershell,fonts`
 
 ## [0.4.0] - 2026-11-24
 

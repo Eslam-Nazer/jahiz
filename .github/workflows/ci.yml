@@ -88,24 +88,50 @@ jobs:
           ./editor/jahiz-editor.ps1 -DryRun -Target both -Yes -SkipEnvCheck
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: jahiz -Only font (PowerShell 7; really installs, the machine is thrown away)
+      - name: jahiz -Only fonts (PowerShell 7; really installs, the machine is thrown away)
         shell: pwsh
         run: |
-          ./jahiz.ps1 -Only font -Yes
+          ./jahiz.ps1 -Only fonts -Yes
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Add-Type -AssemblyName System.Drawing
           if ((New-Object System.Drawing.Text.InstalledFontCollection).Families.Name -notcontains 'JetBrains Mono') { Write-Host '::error::Windows does not list JetBrains Mono'; exit 1 }
-          $out = ./jahiz.ps1 -Only font -Yes *>&1 | Out-String
+          $out = ./jahiz.ps1 -Only fonts -Yes *>&1 | Out-String
           if ($out -notmatch 'present') { Write-Host $out; Write-Host '::error::second run did not detect the font'; exit 1 }
 
-      - name: env -Only font (Windows PowerShell 5.1, clean start)
+      - name: env -Only fonts (Windows PowerShell 5.1, clean start)
         shell: powershell
         run: |
           Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts' -Name 'JetBrains Mono*'
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\env\jahiz-env.ps1 -Only font -Yes
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\env\jahiz-env.ps1 -Only fonts -Yes
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\env\jahiz-env.ps1 -Only "git,font" -CheckOnly
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\env\jahiz-env.ps1 -Only "git,fonts" -CheckOnly
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: env -Only terminal (from Windows PowerShell 5.1; keeps the profile, switches, stays single)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prof = pwsh -NoProfile -Command '$PROFILE.CurrentUserAllHosts'
+          New-Item -ItemType Directory -Force (Split-Path $prof) | Out-Null
+          Set-Content $prof '$mine = 1'
+          foreach ($i in 1, 2) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\env\jahiz-env.ps1 -Only terminal -Terminal suggestions -Yes
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $text = Get-Content $prof -Raw
+          if ($text -notmatch '\$mine = 1' -or ([regex]::Matches($text, '>>> jahiz: terminal')).Count -ne 1) { Write-Host $text; exit 1 }
+          $found = pwsh -Command '$mine; (Get-Module -ListAvailable CompletionPredictor, posh-git).Name -join ","'
+          Write-Host $found
+          if ("$found" -notmatch 'CompletionPredictor' -or "$found" -notmatch 'posh-git') { exit 1 }
+
+      - name: jahiz -Terminal ohmyposh (switches the block, installs Oh My Posh and the Nerd Font)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Write-Host '::warning::no winget here, Oh My Posh not tested'; exit 0 }
+          ./jahiz.ps1 -Only terminal -Terminal ohmyposh -Yes
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $text = Get-Content $PROFILE.CurrentUserAllHosts -Raw
+          if ($text -notmatch 'oh-my-posh init pwsh' -or ([regex]::Matches($text, '>>> jahiz: terminal')).Count -ne 1) { Write-Host $text; exit 1 }
 
       - name: jahiz.ps1 -Version
         shell: pwsh
