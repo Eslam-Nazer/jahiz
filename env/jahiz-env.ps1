@@ -250,7 +250,7 @@ $PhpEnvs = @(
     @{ Key = 'herd';    Name = 'Laravel Herd'; Detect = { Find-Herd };    Url = 'https://herd.laravel.com/windows'
        # Not from winget: its package points at this same always-newest link, so its checksum is out of date after
        # every Herd release and winget refuses the file. The publisher's signature is checked instead.
-       Direct = @{ Url = 'https://herd.laravel.com/download/windows'; Args = '/S'; Signer = 'Beyond Code GmbH'; Size = ' (about 400 MB, this can take a few minutes)' } }
+       Direct = @{ Url = 'https://herd.laravel.com/download/windows'; Args = '/S'; Signer = 'Beyond Code GmbH'; Ask = 'The Herd installer asks one question in its own window, even in silent mode: add a Windows Defender exclusion for its folder? Yes makes PHP faster, No keeps the scanning. It waits for your answer.'; Size = ' (about 400 MB, this can take a few minutes)' } }
     @{ Key = 'laragon'; Name = 'Laragon';      Detect = { Find-Laragon }; Winget = @('LeNgocKhoa.Laragon');            Url = 'https://laragon.org/download/' }
 )
 $Tools = @(
@@ -390,10 +390,15 @@ function Install-Direct($tool) {
         return $false
     }
     Info "Signature OK ($($sig.SignerCertificate.Subject)). Running the installer..."
+    if ($tool.Direct.Ask) { Warn $tool.Direct.Ask }
     $p = Start-Process -FilePath $file -ArgumentList $tool.Direct.Args -PassThru
     # Not -Wait: that also waits for an app the installer opens at the end. Reading Handle keeps ExitCode available.
     $null = $p.Handle
-    $p.WaitForExit()
+    $waited = 0
+    while (-not $p.WaitForExit(60000)) {
+        $waited++
+        if ($waited % 2 -eq 0) { Info "Still installing ($waited min).$(if ($tool.Direct.Ask) { " If its window is open, answer it (look in the taskbar)." })" }
+    }
     Remove-Item $file -Force -ErrorAction SilentlyContinue
     if ($p.ExitCode -ne 0) { Err "$($tool.Name) installer exit code $($p.ExitCode)"; return $false }
     return $true

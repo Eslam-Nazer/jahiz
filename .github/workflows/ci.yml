@@ -154,8 +154,9 @@ jobs:
   diag:
     # Temporary: removed before merging
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - shell: powershell
         run: |
           $ProgressPreference = 'SilentlyContinue'
@@ -170,20 +171,20 @@ jobs:
             [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
             [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
             static string T(IntPtr h){ var s=new StringBuilder(500); GetWindowText(h,s,500); var c=new StringBuilder(100); GetClassName(h,c,100); return c+": "+s; }
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
             public static List<string> All(){ var r=new List<string>(); EnumWindows((h,l)=>{ if(IsWindowVisible(h)){ uint p; GetWindowThreadProcessId(h,out p); r.Add(p+" "+T(h)); EnumChildWindows(h,(c,m)=>{ r.Add("     "+T(c)); return true;},IntPtr.Zero);} return true;},IntPtr.Zero); return r; }
           }
           "@
-          $f = "$env:RUNNER_TEMP\herd.exe"
-          Invoke-WebRequest -UseBasicParsing https://herd.laravel.com/download/windows -OutFile $f
-          $before = (Get-Process).Id
-          $p = Start-Process $f -ArgumentList '/S' -PassThru; $null = $p.Handle
-          foreach ($n in 1..12) {
-            Start-Sleep 15
-            Write-Host "===== $($n * 15)s exited=$($p.HasExited) code=$($p.ExitCode)"
-            Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -notin $before } | ForEach-Object { "$($_.ProcessId) parent=$($_.ParentProcessId) $($_.Name) | $($_.CommandLine)" } | Out-Host
-            [W]::All() | Out-Host
-            if ($p.HasExited) { break }
+          (Get-Content env/jahiz-env.ps1 -Raw).Replace('$HerdWaitSeconds = 600', '$HerdWaitSeconds = 60') | Set-Content env/t.ps1 -Encoding ascii
+          $p = Start-Process powershell -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File env\t.ps1 -Yes -Terminal none' -PassThru -NoNewWindow; $null = $p.Handle
+          foreach ($n in 1..45) {
+            if ($p.WaitForExit(10000)) { break }
+            $h = [W]::FindWindow('#32770', 'Herd Setup')
+            if ($h -ne [IntPtr]::Zero) { Write-Host '##### answering No'; [W]::All() | Select-String 'Static|Button' | Out-Host; $null = [W]::PostMessage($h, 0x111, [IntPtr]7, [IntPtr]::Zero) }
           }
-          Get-ChildItem "$env:ProgramFiles\Herd", "$env:LOCALAPPDATA\Programs\Herd", "$env:USERPROFILE\.config\herd", "$env:USERPROFILE\.config\herd\bin" -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -Auto | Out-String -Width 200 | Write-Host
-          Get-ChildItem $env:TEMP -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 25 FullName, Length | Format-Table -Auto | Out-String -Width 200 | Write-Host
+          Write-Host "exited=$($p.HasExited) exit $($p.ExitCode)"
+          [W]::All() | Select-String 'Herd|32770|Chrome' | Out-Host
+          Get-ChildItem "$env:USERPROFILE\.config\herd", "$env:USERPROFILE\.config\herd\bin" -ErrorAction SilentlyContinue | Select-Object FullName | Out-String -Width 200 | Write-Host
+          if (-not $p.HasExited -or -not (Test-Path "$env:ProgramFiles\Herd\Herd.exe")) { exit 1 }
           exit 0
