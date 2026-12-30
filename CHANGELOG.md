@@ -7,6 +7,12 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-30
+
+### Changed
+- Faster start (about 2 seconds instead of 20 on our test machine): programs already on the PC are read from Windows' own list once, instead of asking winget about each one
+- Editor extensions are looked up together and installed in one call instead of one by one; one that fails is tried again on its own
+
 ## [0.5.2] - 2026-12-30
 
 ### Added
@@ -132,7 +138,8 @@ Write new entries under **[Unreleased]**; `build/bump-version.ps1` moves them in
 - `-Version` flag, CI checks, `build/bump-version.ps1`
 - Automatic releases: a new `$ScriptVersion` on main creates the tag and the GitHub Release
 
-[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Eslam-Nazer/jahiz/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Eslam-Nazer/jahiz/compare/v0.4.0...v0.5.0
