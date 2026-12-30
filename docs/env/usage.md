@@ -64,9 +64,9 @@ Examples:
 | 9 | PowerShell 7 | `pwsh --version` | winget `Microsoft.PowerShell` | **Optional**. Installs next to the built-in Windows PowerShell; start it with `pwsh`. |
 | 10 | Fonts | Windows font list (this user or all users) | Official zip from GitHub, SHA-256 checked | **Optional**, pick any (see [Fonts](#fonts)). |
 | 11 | Terminal | Marked block in the PowerShell 7 profile | PowerShell Gallery modules, winget `JanDeDobbeleer.OhMyPosh` | **Optional**, pick one (see [Terminal](#terminal)). |
-| 12 | Editors | usual install folders (incl. JetBrains Toolbox for PhpStorm), then the `code` / `cursor` command, then `winget list` | winget `JetBrains.PhpStorm`, `Microsoft.VisualStudioCode`, `Anysphere.Cursor` | **Optional**, pick any (see [Editors](#editors)). |
+| 12 | Editors | usual install folders (incl. JetBrains Toolbox for PhpStorm), then the `code` / `cursor` command, then Windows' list of installed programs | winget `JetBrains.PhpStorm`, `Microsoft.VisualStudioCode`, `Anysphere.Cursor` | **Optional**, pick any (see [Editors](#editors)). |
 | 13 | Databases | Windows service (`postgresql*`, `MySQL*`, `MariaDB*`, `Memurai*`, `MongoDB*`) | official installer via winget, **interactive** | **Optional**, pick any (see [Databases](#databases)). |
-| 14 | DB GUI clients | `winget list` (programs already on the PC) | winget | **Optional**, pick any. |
+| 14 | DB GUI clients | Windows' list of installed programs | winget | **Optional**, pick any. |
 
 ## Choosing the PHP environment
 
@@ -154,12 +154,12 @@ Pick any number (`1,2`), or press Enter for none. `-Yes` installs none (editors 
 | Cursor | `Anysphere.Cursor` | `%LOCALAPPDATA%\Programs\cursor`, `cursor` | Free to install; AI features have free-plan limits |
 
 `jahiz.ps1` then sets up the VS Code / Cursor it just installed. On its own, run the editor tool afterwards.
-Edit the list in `$EditorApps` (`Name`, `Winget`, `Paths`, optional `Cmd`, `About`, `Url`).
+Edit the list in `$EditorApps` (`Name`, `Winget`, `Paths`, optional `Cmd`, `About`, `Url`, `Program`).
 
 ## Databases
 
 Everything is checked **before** anything is downloaded: a database counts as installed when its Windows service exists,
-and a GUI client when `winget list` finds it. Installed ones are not offered.
+and a GUI client when it is in Windows' list of installed programs. Installed ones are not offered.
 
 You pick any number from a list (`1,3`), or press Enter for none. `-Yes` installs none (databases are heavy).
 
@@ -259,7 +259,7 @@ Other tools read this code.
 
 - Databases: `$Databases` (`Name`, `Winget` or `Lines` + `IdFormat`, `Service` pattern, `Url`, optional `About`).
   Add a new PostgreSQL major to its `Lines` when it ships.
-- GUI clients: `$DbClients` (`Name`, `Winget`, `Url`).
+- GUI clients: `$DbClients` (`Name`, `Winget`, `Url`, `Program`: a pattern for its name in Windows' installed programs).
 
 
 All the data is at the top of `jahiz-env.ps1`.

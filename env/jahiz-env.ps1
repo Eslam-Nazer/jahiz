@@ -61,7 +61,7 @@ param(
 )
 
 # Bumped by build/bump-version.ps1; must match the git tag (vX.Y.Z) on release.
-$ScriptVersion = '0.5.2'
+$ScriptVersion = '0.5.3'
 if ($Version) { Write-Output "jahiz-env $ScriptVersion"; return }
 
 $ErrorActionPreference = 'Continue'
@@ -192,6 +192,7 @@ function Update-SessionPath {
     $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $user    = [Environment]::GetEnvironmentVariable('Path', 'User')
     $env:Path = (@($machine, $user) | Where-Object { $_ }) -join ';'
+    $script:Programs = $null
     foreach ($n in 'NVM_HOME', 'NVM_SYMLINK') {   # set by Herd's nvm; PATH refers to them
         $v = [Environment]::GetEnvironmentVariable($n, 'User'); if (-not $v) { $v = [Environment]::GetEnvironmentVariable($n, 'Machine') }
         if ($v) { [Environment]::SetEnvironmentVariable($n, $v); $env:Path = $env:Path.Replace("%$n%", $v) }
@@ -597,15 +598,16 @@ function Install-NodeWithHerd {
 }
 
 # ---------------------------------------------------------------------------
-# Editors. Detected by their usual install folders first, then winget list. Edit here to add one.
+# Editors. Detected by their usual install folders first, then the list of installed programs (Program = its name there).
+# Edit here to add one.
 # ---------------------------------------------------------------------------
 $EditorApps = @(
-    @{ Key = 'phpstorm'; Name = 'PhpStorm'; Winget = @('JetBrains.PhpStorm'); Url = 'https://www.jetbrains.com/phpstorm/download/'
+    @{ Key = 'phpstorm'; Name = 'PhpStorm'; Winget = @('JetBrains.PhpStorm'); Url = 'https://www.jetbrains.com/phpstorm/download/'; Program = '^PhpStorm '
        Paths = @("$env:ProgramFiles\JetBrains\PhpStorm*\bin\phpstorm64.exe", "$env:LOCALAPPDATA\Programs\PhpStorm*\bin\phpstorm64.exe", "$env:LOCALAPPDATA\JetBrains\Toolbox\apps\PhpStorm\*\*\bin\phpstorm64.exe", "$env:LOCALAPPDATA\Programs\PhpStorm\bin\phpstorm64.exe")
        About = 'paid: 30-day free trial, free for students and open-source projects' }
-    @{ Key = 'code'; Name = 'VS Code';  Winget = @('Microsoft.VisualStudioCode'); Url = 'https://code.visualstudio.com/'; Cmd = 'code'
+    @{ Key = 'code'; Name = 'VS Code';  Winget = @('Microsoft.VisualStudioCode'); Url = 'https://code.visualstudio.com/'; Program = '^Microsoft Visual Studio Code( \(User\))?$'; Cmd = 'code'
        Paths = @("$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "$env:ProgramFiles\Microsoft VS Code\Code.exe") }
-    @{ Key = 'cursor'; Name = 'Cursor';   Winget = @('Anysphere.Cursor'); Url = 'https://cursor.com/download'; Cmd = 'cursor'
+    @{ Key = 'cursor'; Name = 'Cursor';   Winget = @('Anysphere.Cursor'); Url = 'https://cursor.com/download'; Program = '^Cursor( \(User\))?$'; Cmd = 'cursor'
        Paths = @("$env:LOCALAPPDATA\Programs\cursor\Cursor.exe", "$env:ProgramFiles\Cursor\Cursor.exe")
        About = 'free; AI features have usage limits on the free plan' }
 )
@@ -619,7 +621,7 @@ function Find-EditorApp($app) {
         }
     }
     if ($app.Cmd) { $c = Get-CmdVersion $app.Cmd; if ($c) { return $c } }
-    if (Test-WingetInstalled $app.Winget) { return [pscustomobject]@{ Version = '?'; Path = '(winget)' } }
+    if ($app.Program) { $x = Find-Program $app.Program; if ($x) { return [pscustomobject]@{ Version = $x.Version; Path = $x.Name } } }
     return $null
 }
 
@@ -983,7 +985,8 @@ function Set-PwshAsDefault {
     $script:Hint = "PowerShell 7 is the one called$(if (@(Get-WindowsTerminalSettings).Count) { " 'Terminal' or" }) 'PowerShell 7' in the Start menu. 'Windows PowerShell' there is still the old one."
 }
 
-function Get-PwshProfile { return @(Invoke-Pwsh '$PROFILE.CurrentUserAllHosts')[-1] }
+# $PROFILE.CurrentUserAllHosts of PowerShell 7, without starting it
+function Get-PwshProfile { return Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\profile.ps1' }
 
 $script:Hint = ''   # which terminal to open, said at the very end
 $TerminalNames = @{ suggestions = 'suggestions + autocomplete'; ohmyposh = 'suggestions + autocomplete + Oh My Posh' }
@@ -1024,22 +1027,27 @@ $Databases = @(
     @{ Name = 'MongoDB Community Server';   Winget = @('MongoDB.Server');        Service = 'MongoDB*';  Url = 'https://www.mongodb.com/try/download/community' }
 )
 $DbClients = @(
-    @{ Name = 'DBeaver Community  (all databases)';               Winget = @('DBeaver.DBeaver.Community', 'dbeaver.dbeaver'); Url = 'https://dbeaver.io/download/' }
-    @{ Name = 'HeidiSQL           (MySQL, MariaDB, PostgreSQL)';  Winget = @('HeidiSQL.HeidiSQL');        Url = 'https://www.heidisql.com/download.php' }
-    @{ Name = 'pgAdmin 4          (PostgreSQL)';                  Winget = @('PostgreSQL.pgAdmin');       Url = 'https://www.pgadmin.org/download/' }
-    @{ Name = 'MySQL Workbench    (MySQL)';                       Winget = @('Oracle.MySQLWorkbench');    Url = 'https://dev.mysql.com/downloads/workbench/' }
-    @{ Name = 'MongoDB Compass    (MongoDB)';                     Winget = @('MongoDB.Compass.Full', 'MongoDB.Compass.Community'); Url = 'https://www.mongodb.com/try/download/compass' }
-    @{ Name = 'Redis Insight      (Redis)';                       Winget = @('RedisInsight.RedisInsight', 'Redis.RedisInsight'); Url = 'https://redis.io/insight/' }
+    @{ Name = 'DBeaver Community  (all databases)';               Winget = @('DBeaver.DBeaver.Community', 'dbeaver.dbeaver'); Url = 'https://dbeaver.io/download/'; Program = '^DBeaver ' }
+    @{ Name = 'HeidiSQL           (MySQL, MariaDB, PostgreSQL)';  Winget = @('HeidiSQL.HeidiSQL');        Url = 'https://www.heidisql.com/download.php'; Program = '^HeidiSQL' }
+    @{ Name = 'pgAdmin 4          (PostgreSQL)';                  Winget = @('PostgreSQL.pgAdmin');       Url = 'https://www.pgadmin.org/download/'; Program = '^pgAdmin 4' }
+    @{ Name = 'MySQL Workbench    (MySQL)';                       Winget = @('Oracle.MySQLWorkbench');    Url = 'https://dev.mysql.com/downloads/workbench/'; Program = '^MySQL Workbench' }
+    @{ Name = 'MongoDB Compass    (MongoDB)';                     Winget = @('MongoDB.Compass.Full', 'MongoDB.Compass.Community'); Url = 'https://www.mongodb.com/try/download/compass'; Program = '^MongoDB ?Compass' }
+    @{ Name = 'Redis Insight      (Redis)';                       Winget = @('RedisInsight.RedisInsight', 'Redis.RedisInsight'); Url = 'https://redis.io/insight/'; Program = '^Redis ?Insight' }
 )
 
-function Test-WingetInstalled([string[]]$Ids) {
-    # Checks the programs already on this PC (no download)
-    if (-not $HasWinget) { return $false }
-    foreach ($id in $Ids) {
-        $out = winget list --id $id --exact --accept-source-agreements 2>&1 | Out-String
-        if ($LASTEXITCODE -eq 0 -and $out -match [regex]::Escape($id)) { return $true }
+# Programs already on this PC, from the list behind Windows' "Installed apps". Read once; asking winget takes more
+# than a second for each program.
+$script:Programs = $null
+function Find-Program([string]$Pattern) {
+    if ($null -eq $script:Programs) {
+        $script:Programs = @(foreach ($root in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE') {
+            foreach ($k in Get-ChildItem "$root\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue) {
+                $n = $k.GetValue('DisplayName')
+                if ($n) { [pscustomobject]@{ Name = $n; Version = "$($k.GetValue('DisplayVersion'))" } }
+            }
+        })
     }
-    return $false
+    return $script:Programs | Where-Object { $_.Name -match $Pattern } | Select-Object -First 1
 }
 
 function Find-DbService([string]$Pattern) {
@@ -1284,7 +1292,7 @@ function Get-Installed {
         }
         foreach ($c in $DbClients) {
             $name = Get-ShortName $c.Name
-            if (Test-WingetInstalled $c.Winget) { $have.Clients += $name; Ok $name } else { $missing += $name }
+            if (Find-Program $c.Program) { $have.Clients += $name; Ok $name } else { $missing += $name }
         }
     }
     if ($missing.Count) { Info "Not installed: $($missing -join ', ')" }
